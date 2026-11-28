@@ -422,7 +422,7 @@ public final class WriteTools {
 			throw new ToolException("Nothing to undo in " + p.getName() + ".");
 		}
 		String name = p.getUndoName();
-		if (name == null || !name.startsWith(Writes.TX_PREFIX)) {
+		if (!Writes.isMcpUndoName(name)) {
 			throw new ToolException("The last change ('" + name + "') was not made through MCP, " +
 				"so it is not undone. Undo it in Ghidra if that is intended.");
 		}

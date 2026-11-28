@@ -1,7 +1,7 @@
 package banger.mcp.ghidra;
 
 import banger.mcp.server.ToolException;
-import ghidra.program.model.listing.Program;
+import ghidra.framework.model.DomainObject;
 
 /**
  * Runs program modifications in a Ghidra transaction named {@code "MCP: <label>"}, so each MCP
@@ -22,7 +22,28 @@ public final class Writes {
 	private Writes() {
 	}
 
-	public static <T> T run(Program program, String label, Body<T> body) {
+	/**
+	 * True if an undo step was made by MCP. Domain objects with synchronized undo (a version
+	 * tracking session and its destination program) report one line per object, each
+	 * prefixed with the object's name: {@code "it_session: MCP: apply markup ..."}.
+	 */
+	public static boolean isMcpUndoName(String undoName) {
+		if (undoName == null || undoName.isBlank()) {
+			return false;
+		}
+		for (String line : undoName.split("\n")) {
+			String l = line.trim();
+			if (l.isEmpty()) {
+				continue;
+			}
+			if (!l.startsWith(TX_PREFIX) && !l.matches("^[^:]+: " + java.util.regex.Pattern.quote(TX_PREFIX) + ".*")) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	public static <T> T run(DomainObject program, String label, Body<T> body) {
 		int tx = program.startTransaction(TX_PREFIX + label);
 		boolean ok = false;
 		try {

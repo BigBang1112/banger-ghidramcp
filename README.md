@@ -6,7 +6,7 @@ An MCP server that runs **inside Ghidra**, so AI assistants such as Claude Code 
 - Speaks both MCP protocol generations (2025-11-25 and earlier, and the stateless 2026-07-28 revision) on one URL.
 - Listens on `127.0.0.1` only and rejects browser origins and foreign `Host` headers.
 
-> Status: early development (milestone M2: read tools, edits, UI context). See [PLAN.md](PLAN.md) for the roadmap.
+> Status: early development (milestone M3: read tools, edits, UI context, version tracking). See [PLAN.md](PLAN.md) for the roadmap.
 
 ## Requirements
 
@@ -98,6 +98,29 @@ Every tool that takes `target` accepts a symbol name (`main`, `ns::Class::method
 
 Every edit runs in its own transaction labelled `MCP: …`, so it shows up as one step in Ghidra's undo history.
 
+### Version tracking
+
+Version tracking matches an older, annotated build (the *source*) against a newer one (the *destination*) and carries your names, comments and types over to the new build. Sessions are ordinary project files, so you can open the same session in Ghidra's Version Tracking tool and watch matches appear.
+
+| Tool | Purpose |
+|---|---|
+| `vt_create_session` / `vt_open_session` / `vt_list_sessions` / `vt_session_info` | Manage sessions |
+| `vt_list_correlators` | All of Ghidra's matchers (symbol name, exact bytes/instructions/mnemonics, data, references, duplicates, similar names, BSim) with their options |
+| `vt_run_correlator` | Runs one as a background job; skips already-accepted functions by default |
+| `vt_matches` | Matches with scores; filter by status, type, correlator, score, name |
+| `vt_match_detail` | Decompiler diff of both sides (a pure rename counts as identical), every correlator's score, competing matches, markup items |
+| `vt_accept` / `vt_reject` / `vt_clear` | By match id or by filter (a bulk `vt_clear` is destructive) |
+| `vt_apply_markup` | Transfers names, signatures, comments, labels and data types; by default it keeps real names already in the destination |
+| `vt_save_session` | Saves the session and the destination program |
+| `job_status` / `job_cancel` / `list_jobs` | Background jobs (`wait_seconds` avoids polling) |
+
+A typical first pass for builds with symbols:
+1. `vt_run_correlator` with "Exact Symbol Name Match", then "Exact Function Bytes Match".
+2. `vt_matches` to review them.
+3. `vt_accept` and `vt_apply_markup`.
+
+Version tracking writes into the destination, so it can't be read-only. When headless, run without `-readOnly`.
+
 The **Window → BangerMCP** panel (also under **Tools → BangerMCP → Status...**) shows the endpoint, tool and call counts, and has buttons to copy client configuration or restart the server.
 
 ## Build from source
@@ -108,7 +131,7 @@ gradlew buildExtension      # -> dist/BangerGhidraMCP-<version>-ghidra_12.2.zip
 gradlew test
 ```
 
-The integration tests start a real headless Ghidra in the test JVM and analyze `test-fixtures/symbols/fixture.exe`, a small C++ program with a PDB. Build that fixture first with `test-fixtures\symbols\build-msvc.bat` (needs Visual Studio); without it the integration tests are skipped. `gradlew test -Pdump` also writes every tool's output to `build/it-ghidra/tool-dump.txt`.
+The integration tests start a real headless Ghidra in the test JVM and analyze `test-fixtures/symbols/fixture.exe` and `fixture_v2.exe`. These are two builds of a small C++ program with PDBs, where v2 changes, adds and renames functions. Build them first with `test-fixtures\symbols\build-msvc.bat` (needs Visual Studio); without them the integration tests are skipped. `gradlew test -Pdump` also writes tool output to `build/it-ghidra/tool-dump.txt` and `vt-dump.txt`.
 
 Gradle must run on JDK 25. Third-party libraries (MCP SDK, Jetty, Jackson, Reactor) are relocated under `banger.shaded.*`, so they cannot clash with other extensions.
 

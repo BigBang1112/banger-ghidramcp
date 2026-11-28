@@ -1,0 +1,858 @@
+package banger.mcp.tools;
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Predicate;
+
+import banger.mcp.ghidra.DecompilerPool.Decompiled;
+import banger.mcp.ghidra.Fmt;
+import banger.mcp.ghidra.GhidraContext;
+import banger.mcp.ghidra.Jobs;
+import banger.mcp.ghidra.Targets;
+import banger.mcp.ghidra.Writes;
+import banger.mcp.server.Page;
+import banger.mcp.server.Schema;
+import banger.mcp.server.ToolArgs;
+import banger.mcp.server.ToolDef;
+import banger.mcp.server.ToolException;
+import banger.mcp.server.ToolRegistry;
+import banger.mcp.server.ToolResult;
+import banger.mcp.vt.LineDiff;
+import banger.mcp.vt.VtSessions;
+import ghidra.feature.vt.api.db.VTSessionDB;
+import ghidra.feature.vt.api.main.VTAssociation;
+import ghidra.feature.vt.api.main.VTAssociationManager;
+import ghidra.feature.vt.api.main.VTAssociationStatus;
+import ghidra.feature.vt.api.main.VTAssociationType;
+import ghidra.feature.vt.api.main.VTMarkupItem;
+import ghidra.feature.vt.api.main.VTMarkupItemApplyActionType;
+import ghidra.feature.vt.api.main.VTMatch;
+import ghidra.feature.vt.api.main.VTMatchSet;
+import ghidra.feature.vt.api.main.VTProgramCorrelator;
+import ghidra.feature.vt.api.main.VTProgramCorrelatorFactory;
+import ghidra.feature.vt.api.markuptype.DataTypeMarkupType;
+import ghidra.feature.vt.api.markuptype.EolCommentMarkupType;
+import ghidra.feature.vt.api.markuptype.FunctionNameMarkupType;
+import ghidra.feature.vt.api.markuptype.FunctionSignatureMarkupType;
+import ghidra.feature.vt.api.markuptype.LabelMarkupType;
+import ghidra.feature.vt.api.markuptype.PlateCommentMarkupType;
+import ghidra.feature.vt.api.markuptype.PostCommentMarkupType;
+import ghidra.feature.vt.api.markuptype.PreCommentMarkupType;
+import ghidra.feature.vt.api.markuptype.RepeatableCommentMarkupType;
+import ghidra.feature.vt.api.markuptype.VTMarkupType;
+import ghidra.feature.vt.api.util.VTOptions;
+import ghidra.feature.vt.gui.util.VTOptionDefines;
+import ghidra.framework.options.ToolOptions;
+import ghidra.framework.model.DomainFile;
+import ghidra.framework.options.OptionType;
+import ghidra.program.model.address.Address;
+import ghidra.program.model.address.AddressSet;
+import ghidra.program.model.listing.Data;
+import ghidra.program.model.listing.Function;
+import ghidra.program.model.listing.Program;
+import ghidra.program.model.symbol.Symbol;
+import ghidra.util.classfinder.ClassSearcher;
+import ghidra.util.task.TaskMonitor;
+
+/**
+ * Version tracking over MCP: sessions, correlators (as background jobs), match review,
+ * accept/reject and markup transfer from the source (annotated) program to the destination.
+ */
+public final class VtTools {
+
+	private static final int MAX_BULK = 5000;
+
+	private VtTools() {
+	}
+
+	private static VtSessions sessions(GhidraContext ctx) {
+		return ctx.service(VtSessions.class, () -> new VtSessions(ctx));
+	}
+
+	private static Schema session(Schema s) {
+		return s.string("session", "Version tracking session (project path or name). Defaults to the only open session.");
+	}
+
+	private static Schema matchSelection(Schema s) {
+		return s.array("matches", "Match ids 'source->destination' as returned by vt_matches.",
+			Map.of("type", "string"))
+				.anyObject("filter", "Instead of 'matches': select by the vt_matches filters " +
+					"(status, type, correlator, min_similarity, min_confidence, query).");
+	}
+
+	public static void register(ToolRegistry registry, GhidraContext ctx) {
+		registry.register(new ToolDef("vt_list_sessions", "List VT sessions",
+			"Version tracking sessions in the project, and which are open in this server.",
+			Schema.empty(), ToolDef.Hints.READ_ONLY, args -> listSessions(ctx)));
+
+		registry.register(new ToolDef("vt_create_session", "Create VT session",
+			"Creates a version tracking session that matches 'source' (the older, annotated " +
+				"build) against 'destination' (the newer build that receives the markup), and " +
+				"saves it in the project. Both must be analyzed programs in the project.",
+			Schema.object()
+					.string("source", "Source program (project path or name).")
+					.string("destination", "Destination program (project path or name).")
+					.string("name", "Session name (default '<source>_to_<destination>').")
+					.string("folder", "Project folder for the session (default '/').")
+					.required("source", "destination")
+					.build(),
+			ToolDef.Hints.WRITE, args -> createSession(ctx, args)));
+
+		registry.register(new ToolDef("vt_open_session", "Open VT session",
+			"Opens an existing version tracking session from the project (its programs open with it).",
+			session(Schema.object()).required("session").build(),
+			ToolDef.Hints.READ_ONLY, args -> ToolResult.json(info(sessions(ctx).resolve(args.requireString("session"))))));
+
+		registry.register(new ToolDef("vt_session_info", "VT session info",
+			"Source, destination, match sets (one per correlator run) and association counts by status.",
+			session(Schema.object()).build(),
+			ToolDef.Hints.READ_ONLY, args -> ToolResult.json(info(sessions(ctx).resolve(args.string("session", null))))));
+
+		registry.register(new ToolDef("vt_list_correlators", "List correlators",
+			"Available match algorithms with their options. Typical order for symbolized builds: " +
+				"'Exact Symbol Name Match', 'Exact Function Bytes Match', 'Exact Function " +
+				"Instructions Match', 'Exact Data Match', then reference-based correlators.",
+			Schema.empty(), ToolDef.Hints.READ_ONLY, args -> listCorrelators()));
+
+		registry.register(new ToolDef("vt_run_correlator", "Run correlator",
+			"Runs one correlator over the session as a background job and stores its matches as a " +
+				"new match set. By default functions and data already in accepted matches are " +
+				"skipped. Returns a job_id; pass wait_seconds to wait for the result.",
+			session(Schema.object())
+					.string("correlator", "Correlator name from vt_list_correlators (case-insensitive; a unique substring works).")
+					.anyObject("options", "Correlator options to override, by name, e.g. {\"Minimum Function Size\": 10}.")
+					.bool("exclude_accepted", "Skip functions/data already accepted (default true).")
+					.integer("wait_seconds", "Wait up to this long for the job (0-60, default 30).")
+					.required("correlator")
+					.build(),
+			ToolDef.Hints.WRITE, args -> runCorrelator(ctx, args)));
+
+		registry.register(new ToolDef("vt_matches", "List matches",
+			"Lists matches with similarity and confidence scores. Filter by status " +
+				"(available/accepted/rejected/blocked), type (function/data), correlator, minimum " +
+				"scores, or a name substring. Match ids 'source->destination' are used by the " +
+				"other vt_ tools. Paged.",
+			filters(session(Schema.object()))
+					.choice("sort", "Default similarity (highest first).", "similarity", "confidence", "source_address")
+					.bool("unique", "One row per source/destination pair, keeping the best-scored correlator (default false).")
+					.paging(100)
+					.build(),
+			ToolDef.Hints.READ_ONLY, args -> matches(ctx, args)));
+
+		registry.register(new ToolDef("vt_match_detail", "Match detail",
+			"One match in depth: both sides' names and signatures, a unified diff of the two " +
+				"decompilations (functions) or both data types (data), scores from every " +
+				"correlator that proposed it, competing matches for either side, and its markup items.",
+			session(Schema.object())
+					.string("match", "Match id 'source->destination'.")
+					.integer("diff_context", "Unchanged lines around each change (default 3).")
+					.required("match")
+					.build(),
+			ToolDef.Hints.READ_ONLY, args -> matchDetail(ctx, args)));
+
+		registry.register(new ToolDef("vt_accept", "Accept matches",
+			"Accepts matches. Accepting a match blocks competing matches for the same source or " +
+				"destination. Markup is not transferred; use vt_apply_markup.",
+			matchSelection(session(Schema.object())).build(),
+			ToolDef.Hints.WRITE, args -> setStatus(ctx, args, "accept")));
+
+		registry.register(new ToolDef("vt_reject", "Reject matches",
+			"Marks matches as wrong. Reversible with vt_clear.",
+			matchSelection(session(Schema.object())).build(),
+			ToolDef.Hints.WRITE, args -> setStatus(ctx, args, "reject")));
+
+		registry.register(new ToolDef("vt_clear", "Clear match status",
+			"Returns accepted or rejected matches to 'available'. Accepted matches whose markup " +
+				"was applied must have it unapplied first. Selecting by filter is destructive.",
+			matchSelection(session(Schema.object())).build(),
+			ToolDef.Hints.WRITE, args -> {
+				if (args.has("filter")) {
+					ctx.policy().requireDestructive("vt_clear with a filter");
+				}
+				return setStatus(ctx, args, "clear");
+			}));
+
+		registry.register(new ToolDef("vt_apply_markup", "Apply markup",
+			"Transfers annotations from source to destination for the selected matches: names, " +
+				"signatures, comments, labels and data types. Available matches are accepted first. " +
+				"Without 'matches' or 'filter', applies to all accepted matches.",
+			matchSelection(session(Schema.object()))
+					.string("markup", "Comma-separated kinds: function_name, function_signature, " +
+						"plate_comment, pre_comment, eol_comment, post_comment, repeatable_comment, " +
+						"comments (all five), labels, data_type, or all. Default: all.")
+					.choice("mode", "How to combine with what the destination already has. Default " +
+						"replace_default_only for names/labels (keep real names already there), " +
+						"add for comments, replace for signatures and types.",
+						"default", "replace", "replace_default_only", "add")
+					.bool("use_source_namespace", "Move renamed functions into the source's namespace (default true).")
+					.build(),
+			ToolDef.Hints.WRITE, args -> applyMarkup(ctx, args)));
+
+		registry.register(new ToolDef("vt_save_session", "Save VT session",
+			"Saves the session and its destination program (which holds applied markup).",
+			session(Schema.object()).build(),
+			ToolDef.Hints.WRITE, args -> saveSession(sessions(ctx).resolve(args.string("session", null)))));
+	}
+
+	// -------------------------------------------------------------------------------------------
+	// sessions
+
+	private static ToolResult listSessions(GhidraContext ctx) {
+		VtSessions vs = sessions(ctx);
+		List<Map<String, Object>> rows = new ArrayList<>();
+		for (DomainFile df : vs.projectSessions()) {
+			Map<String, Object> m = new LinkedHashMap<>();
+			m.put("path", df.getPathname());
+			m.put("open", vs.isOpen(df.getPathname()));
+			rows.add(m);
+		}
+		return ToolResult.json(Map.of("sessions", rows));
+	}
+
+	private static ToolResult createSession(GhidraContext ctx, ToolArgs args) {
+		Program src = ctx.programs().resolve(args.requireString("source"));
+		Program dst = ctx.programs().resolve(args.requireString("destination"));
+		String name = args.string("name", strip(src.getName()) + "_to_" + strip(dst.getName()));
+		VTSessionDB s = sessions(ctx).create(name, args.string("folder", "/"), src, dst);
+		return ToolResult.json(info(s));
+	}
+
+	private static String strip(String n) {
+		int dot = n.lastIndexOf('.');
+		return dot > 0 ? n.substring(0, dot) : n;
+	}
+
+	static Map<String, Object> info(VTSessionDB s) {
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("session", s.getDomainFile().getPathname());
+		out.put("source", s.getSourceProgram().getDomainFile().getPathname());
+		out.put("destination", s.getDestinationProgram().getDomainFile().getPathname());
+		List<Map<String, Object>> sets = new ArrayList<>();
+		for (VTMatchSet ms : s.getMatchSets()) {
+			if (ms.getMatchCount() == 0 && (ms == s.getManualMatchSet() || ms == s.getImpliedMatchSet())) {
+				continue;
+			}
+			Map<String, Object> m = new LinkedHashMap<>();
+			m.put("id", ms.getID());
+			m.put("correlator", ms.getProgramCorrelatorInfo().getName());
+			m.put("matches", ms.getMatchCount());
+			sets.add(m);
+		}
+		out.put("match_sets", sets);
+		Map<String, Integer> byStatus = new LinkedHashMap<>();
+		for (VTAssociationStatus st : VTAssociationStatus.values()) {
+			byStatus.put(st.name().toLowerCase(Locale.ROOT), 0);
+		}
+		int acceptedFunctions = 0;
+		for (VTAssociation a : s.getAssociationManager().getAssociations()) {
+			byStatus.merge(a.getStatus().name().toLowerCase(Locale.ROOT), 1, Integer::sum);
+			if (a.getStatus() == VTAssociationStatus.ACCEPTED && a.getType() == VTAssociationType.FUNCTION) {
+				acceptedFunctions++;
+			}
+		}
+		out.put("associations", byStatus);
+		out.put("accepted_functions", acceptedFunctions);
+		out.put("source_functions", s.getSourceProgram().getFunctionManager().getFunctionCount());
+		out.put("destination_functions", s.getDestinationProgram().getFunctionManager().getFunctionCount());
+		return out;
+	}
+
+	private static ToolResult saveSession(VTSessionDB s) {
+		try {
+			s.save();
+			Program dst = s.getDestinationProgram();
+			if (dst.isChanged() && dst.getDomainFile().canSave()) {
+				dst.save("BangerMCP version tracking", TaskMonitor.DUMMY);
+			}
+		}
+		catch (Exception e) {
+			throw new ToolException("Save failed: " + e.getMessage());
+		}
+		return ToolResult.json(Map.of("saved", s.getDomainFile().getPathname()));
+	}
+
+	// -------------------------------------------------------------------------------------------
+	// correlators
+
+	private static List<VTProgramCorrelatorFactory> factories() {
+		List<VTProgramCorrelatorFactory> list = new ArrayList<>(ClassSearcher.getInstances(VTProgramCorrelatorFactory.class));
+		list.sort(Comparator.comparingInt(VTProgramCorrelatorFactory::getPriority)
+				.thenComparing(VTProgramCorrelatorFactory::getName));
+		return list;
+	}
+
+	private static ToolResult listCorrelators() {
+		List<Map<String, Object>> rows = new ArrayList<>();
+		for (VTProgramCorrelatorFactory f : factories()) {
+			Map<String, Object> m = new LinkedHashMap<>();
+			m.put("name", f.getName());
+			m.put("description", f.getDescription());
+			VTOptions opts = f.createDefaultOptions();
+			if (opts != null && !opts.getOptionNames().isEmpty()) {
+				Map<String, Object> o = new LinkedHashMap<>();
+				for (String n : opts.getOptionNames()) {
+					Object v = opts.getObject(n, null);
+					o.put(n, v == null ? null : v.toString());
+				}
+				m.put("options", o);
+			}
+			rows.add(m);
+		}
+		return ToolResult.json(Map.of("correlators", rows));
+	}
+
+	private static VTProgramCorrelatorFactory factory(String name) {
+		List<VTProgramCorrelatorFactory> all = factories();
+		for (VTProgramCorrelatorFactory f : all) {
+			if (f.getName().equalsIgnoreCase(name.trim())) {
+				return f;
+			}
+		}
+		String lower = name.trim().toLowerCase(Locale.ROOT);
+		List<VTProgramCorrelatorFactory> hits = all.stream()
+				.filter(f -> f.getName().toLowerCase(Locale.ROOT).contains(lower))
+				.toList();
+		if (hits.size() == 1) {
+			return hits.get(0);
+		}
+		throw new ToolException((hits.isEmpty() ? "No correlator '" : "Ambiguous correlator '") + name +
+			"'. Choose one of: " + String.join(", ", (hits.isEmpty() ? all : hits).stream()
+					.map(VTProgramCorrelatorFactory::getName).toList()));
+	}
+
+	@SuppressWarnings("unchecked")
+	private static ToolResult runCorrelator(GhidraContext ctx, ToolArgs args) throws Exception {
+		VTSessionDB s = sessions(ctx).resolve(args.string("session", null));
+		VTProgramCorrelatorFactory f = factory(args.requireString("correlator"));
+		VTOptions opts = f.createDefaultOptions();
+		if (args.asMap().get("options") instanceof Map<?, ?> overrides) {
+			applyOptions(opts, (Map<String, Object>) overrides);
+		}
+		boolean excludeAccepted = args.bool("exclude_accepted", true);
+		Program src = s.getSourceProgram();
+		Program dst = s.getDestinationProgram();
+
+		Jobs.Job job = ctx.jobs().submit("vt_run_correlator: " + f.getName(), monitor -> {
+			AddressSet srcSet = new AddressSet(src.getMemory().getLoadedAndInitializedAddressSet());
+			AddressSet dstSet = new AddressSet(dst.getMemory().getLoadedAndInitializedAddressSet());
+			if (excludeAccepted) {
+				excludeAccepted(s, srcSet, dstSet);
+			}
+			return Writes.run(s, "run correlator " + f.getName(), () -> {
+				VTProgramCorrelator c = f.createCorrelator(src, srcSet, dst, dstSet, opts);
+				VTMatchSet ms = c.correlate(s, monitor);
+				Map<String, Object> r = new LinkedHashMap<>();
+				r.put("correlator", f.getName());
+				r.put("match_set_id", ms.getID());
+				r.put("matches", ms.getMatchCount());
+				r.put("next", "List them with vt_matches {\"correlator\": \"" + f.getName() + "\"}.");
+				return r;
+			});
+		});
+		int wait = Math.clamp(args.integer("wait_seconds", 30), 0, 60);
+		return ToolResult.json(ctx.jobs().await(job.id(), wait).describe());
+	}
+
+	private static void applyOptions(VTOptions opts, Map<String, Object> overrides) {
+		for (Map.Entry<String, Object> e : overrides.entrySet()) {
+			String n = e.getKey();
+			if (!opts.contains(n)) {
+				throw new ToolException("Unknown option '" + n + "'. Options: " + String.join(", ", opts.getOptionNames()));
+			}
+			OptionType t = opts.getType(n);
+			String v = String.valueOf(e.getValue());
+			try {
+				switch (t) {
+					case INT_TYPE -> opts.setInt(n, (int) Double.parseDouble(v));
+					case LONG_TYPE -> opts.setLong(n, (long) Double.parseDouble(v));
+					case DOUBLE_TYPE -> opts.setDouble(n, Double.parseDouble(v));
+					case FLOAT_TYPE -> opts.setFloat(n, Float.parseFloat(v));
+					case BOOLEAN_TYPE -> opts.setBoolean(n, Boolean.parseBoolean(v));
+					case STRING_TYPE -> opts.setString(n, v);
+					default -> throw new ToolException("Option '" + n + "' has type " + t + ", which cannot be set over MCP.");
+				}
+			}
+			catch (NumberFormatException ex) {
+				throw new ToolException("Option '" + n + "' needs a number, got '" + v + "'.");
+			}
+		}
+	}
+
+	/** Removes function bodies / data of accepted associations from the sets to correlate. */
+	private static void excludeAccepted(VTSessionDB s, AddressSet srcSet, AddressSet dstSet) {
+		Program src = s.getSourceProgram();
+		Program dst = s.getDestinationProgram();
+		for (VTAssociation a : s.getAssociationManager().getAssociations()) {
+			if (a.getStatus() != VTAssociationStatus.ACCEPTED) {
+				continue;
+			}
+			srcSet.delete(extent(src, a.getSourceAddress(), a.getType()));
+			dstSet.delete(extent(dst, a.getDestinationAddress(), a.getType()));
+		}
+	}
+
+	private static AddressSet extent(Program p, Address a, VTAssociationType type) {
+		if (type == VTAssociationType.FUNCTION) {
+			Function f = p.getFunctionManager().getFunctionAt(a);
+			if (f != null) {
+				return new AddressSet(f.getBody());
+			}
+		}
+		Data d = p.getListing().getDataAt(a);
+		if (d != null) {
+			return new AddressSet(d.getMinAddress(), d.getMaxAddress());
+		}
+		return new AddressSet(a);
+	}
+
+	// -------------------------------------------------------------------------------------------
+	// matches
+
+	private static Schema filters(Schema s) {
+		return s.choice("status", "Only matches whose association has this status.", "available", "accepted", "rejected", "blocked")
+				.choice("type", "Only function or data matches.", "function", "data")
+				.string("correlator", "Only matches from this correlator (name substring).")
+				.string("min_similarity", "Minimum similarity score (0-1, e.g. 0.9).")
+				.string("min_confidence", "Minimum confidence score.")
+				.string("query", "Substring of the source or destination name (case-insensitive).");
+	}
+
+	/** A match as listed by vt_matches, with the predicate inputs precomputed. */
+	private record Row(VTMatch match, String sourceName, String destName) {
+	}
+
+	private static List<Row> select(VTSessionDB s, Map<String, Object> filter) {
+		ToolArgs f = new ToolArgs(filter);
+		String status = f.string("status", null);
+		String type = f.string("type", null);
+		String corr = f.string("correlator", null);
+		double minSim = number(f.string("min_similarity", null), "min_similarity");
+		double minConf = number(f.string("min_confidence", null), "min_confidence");
+		String q = f.string("query", null);
+		Predicate<String> nameMatch = q == null || q.isBlank() ? n -> true
+				: n -> n != null && n.toLowerCase(Locale.ROOT).contains(q.toLowerCase(Locale.ROOT));
+		Program src = s.getSourceProgram();
+		Program dst = s.getDestinationProgram();
+		List<Row> rows = new ArrayList<>();
+		for (VTMatchSet ms : s.getMatchSets()) {
+			String cname = ms.getProgramCorrelatorInfo().getName();
+			if (corr != null && !cname.toLowerCase(Locale.ROOT).contains(corr.toLowerCase(Locale.ROOT))) {
+				continue;
+			}
+			for (VTMatch m : ms.getMatches()) {
+				VTAssociation a = m.getAssociation();
+				if (status != null && !a.getStatus().name().equalsIgnoreCase(status)) {
+					continue;
+				}
+				if (type != null && !a.getType().name().equalsIgnoreCase(type)) {
+					continue;
+				}
+				if (score(m.getSimilarityScore()) < minSim || score(m.getConfidenceScore()) < minConf) {
+					continue;
+				}
+				String sn = name(src, a.getSourceAddress());
+				String dn = name(dst, a.getDestinationAddress());
+				if (nameMatch.test(sn) || nameMatch.test(dn)) {
+					rows.add(new Row(m, sn, dn));
+				}
+			}
+		}
+		return rows;
+	}
+
+	private static double number(String v, String what) {
+		if (v == null || v.isBlank()) {
+			return Double.NEGATIVE_INFINITY;
+		}
+		try {
+			return Double.parseDouble(v.trim());
+		}
+		catch (NumberFormatException e) {
+			throw new ToolException(what + " must be a number.");
+		}
+	}
+
+	private static double score(ghidra.feature.vt.api.main.VTScore s) {
+		return s == null ? 0 : s.getScore();
+	}
+
+	private static String name(Program p, Address a) {
+		Function f = p.getFunctionManager().getFunctionAt(a);
+		if (f != null) {
+			return f.getName(true);
+		}
+		Symbol s = p.getSymbolTable().getPrimarySymbol(a);
+		return s == null ? null : s.getName(true);
+	}
+
+	static String id(VTAssociation a) {
+		return Fmt.addr(a.getSourceAddress()) + "->" + Fmt.addr(a.getDestinationAddress());
+	}
+
+	private static ToolResult matches(GhidraContext ctx, ToolArgs args) {
+		VTSessionDB s = sessions(ctx).resolve(args.string("session", null));
+		List<Row> rows = select(s, args.asMap());
+		String sort = args.string("sort", "similarity");
+		Comparator<Row> cmp = switch (sort) {
+			case "confidence" -> Comparator.comparingDouble((Row r) -> score(r.match().getConfidenceScore())).reversed();
+			case "source_address" -> Comparator.comparing((Row r) -> r.match().getSourceAddress());
+			default -> Comparator.comparingDouble((Row r) -> score(r.match().getSimilarityScore())).reversed();
+		};
+		rows.sort(cmp.thenComparing(r -> r.match().getSourceAddress()));
+		if (args.bool("unique", false)) {
+			Map<VTAssociation, Row> best = new LinkedHashMap<>();
+			for (Row r : rows) {
+				best.putIfAbsent(r.match().getAssociation(), r);
+			}
+			rows = new ArrayList<>(best.values());
+		}
+		List<Map<String, Object>> out = new ArrayList<>(rows.size());
+		for (Row r : rows) {
+			VTMatch m = r.match();
+			VTAssociation a = m.getAssociation();
+			Map<String, Object> row = new LinkedHashMap<>();
+			row.put("match", id(a));
+			row.put("correlator", m.getMatchSet().getProgramCorrelatorInfo().getName());
+			row.put("type", a.getType().name().toLowerCase(Locale.ROOT));
+			row.put("status", a.getStatus().name().toLowerCase(Locale.ROOT));
+			row.put("source", r.sourceName());
+			row.put("destination", r.destName());
+			row.put("similarity", round(score(m.getSimilarityScore())));
+			row.put("confidence", round(score(m.getConfidenceScore())));
+			row.put("length", m.getSourceLength() + "/" + m.getDestinationLength());
+			if (a.getStatus() == VTAssociationStatus.ACCEPTED) {
+				row.put("markup_applied", a.getMarkupStatus().hasAppliedMarkup());
+			}
+			out.add(row);
+		}
+		return ToolResult.json(Page.of("matches", out, args, Map.of("session", s.getDomainFile().getPathname())));
+	}
+
+	private static double round(double v) {
+		return Math.round(v * 1000) / 1000.0;
+	}
+
+	private static VTAssociation association(VTSessionDB s, String matchId) {
+		String[] parts = matchId.split("->");
+		if (parts.length != 2) {
+			throw new ToolException("Match ids look like '0x140001080->0x140001080' (source->destination), got '" + matchId + "'.");
+		}
+		Address sa = Targets.parseAddress(s.getSourceProgram(), parts[0].trim());
+		Address da = Targets.parseAddress(s.getDestinationProgram(), parts[1].trim());
+		if (sa == null || da == null) {
+			throw new ToolException("Bad addresses in match id '" + matchId + "'.");
+		}
+		VTAssociation a = s.getAssociationManager().getAssociation(sa, da);
+		if (a == null) {
+			throw new ToolException("No match " + matchId + " in this session. Use vt_matches to list them.");
+		}
+		return a;
+	}
+
+	private static ToolResult matchDetail(GhidraContext ctx, ToolArgs args) throws Exception {
+		VTSessionDB s = sessions(ctx).resolve(args.string("session", null));
+		VTAssociation a = association(s, args.requireString("match"));
+		Program src = s.getSourceProgram();
+		Program dst = s.getDestinationProgram();
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("match", id(a));
+		out.put("type", a.getType().name().toLowerCase(Locale.ROOT));
+		out.put("status", a.getStatus().name().toLowerCase(Locale.ROOT));
+		out.put("source", name(src, a.getSourceAddress()));
+		out.put("destination", name(dst, a.getDestinationAddress()));
+
+		List<Map<String, Object>> scores = new ArrayList<>();
+		for (VTMatch m : s.getMatches(a)) {
+			Map<String, Object> sc = new LinkedHashMap<>();
+			sc.put("correlator", m.getMatchSet().getProgramCorrelatorInfo().getName());
+			sc.put("similarity", round(score(m.getSimilarityScore())));
+			sc.put("confidence", round(score(m.getConfidenceScore())));
+			scores.add(sc);
+		}
+		out.put("proposed_by", scores);
+
+		List<Map<String, Object>> competing = new ArrayList<>();
+		VTAssociationManager mgr = s.getAssociationManager();
+		for (VTAssociation other : mgr.getRelatedAssociationsBySourceAndDestinationAddress(
+			a.getSourceAddress(), a.getDestinationAddress())) {
+			if (other.equals(a)) {
+				continue;
+			}
+			Map<String, Object> c = new LinkedHashMap<>();
+			c.put("match", id(other));
+			c.put("status", other.getStatus().name().toLowerCase(Locale.ROOT));
+			c.put("source", name(src, other.getSourceAddress()));
+			c.put("destination", name(dst, other.getDestinationAddress()));
+			competing.add(c);
+		}
+		out.put("competing", competing);
+
+		if (a.getType() == VTAssociationType.FUNCTION) {
+			Function sf = src.getFunctionManager().getFunctionAt(a.getSourceAddress());
+			Function df = dst.getFunctionManager().getFunctionAt(a.getDestinationAddress());
+			if (sf != null && df != null) {
+				out.put("source_signature", sf.getPrototypeString(false, false));
+				out.put("destination_signature", df.getPrototypeString(false, false));
+				out.put("size", sf.getBody().getNumAddresses() + "/" + df.getBody().getNumAddresses());
+				Decompiled ds = ctx.decompilers().decompile(sf, 60);
+				Decompiled dd = ctx.decompilers().decompile(df, 60);
+				// A rename is not a code change: diff the source as if it had the destination's name.
+				List<String> srcLines = ds.lines();
+				if (!sf.getName().equals(df.getName())) {
+					out.put("renamed", true);
+					java.util.regex.Pattern own = java.util.regex.Pattern.compile(
+						"(?<![A-Za-z0-9_])" + java.util.regex.Pattern.quote(sf.getName()) + "(?![A-Za-z0-9_])");
+					String replacement = java.util.regex.Matcher.quoteReplacement(df.getName());
+					srcLines = srcLines.stream().map(l -> own.matcher(l).replaceAll(replacement)).toList();
+				}
+				LineDiff.Result diff = LineDiff.diff(srcLines, dd.lines(),
+					"source " + Fmt.qualified(sf), "destination " + Fmt.qualified(df),
+					Math.clamp(args.integer("diff_context", 3), 0, 20));
+				out.put("decompiled_identical", diff.identical());
+				out.put("lines_added", diff.added());
+				out.put("lines_removed", diff.removed());
+				if (!diff.identical()) {
+					out.put("diff", diff.unified());
+				}
+			}
+		}
+		else {
+			Data sd = src.getListing().getDataAt(a.getSourceAddress());
+			Data dd = dst.getListing().getDataAt(a.getDestinationAddress());
+			out.put("source_data", sd == null ? null : sd.getDataType().getDisplayName() + " = " + Fmt.clip(sd.getDefaultValueRepresentation(), 200));
+			out.put("destination_data", dd == null ? null : dd.getDataType().getDisplayName() + " = " + Fmt.clip(dd.getDefaultValueRepresentation(), 200));
+		}
+
+		List<Map<String, Object>> markup = new ArrayList<>();
+		for (VTMarkupItem item : a.getMarkupItems(TaskMonitor.DUMMY)) {
+			Map<String, Object> mi = new LinkedHashMap<>();
+			mi.put("kind", kindName(item.getMarkupType()));
+			mi.put("status", item.getStatus().getDescription());
+			mi.put("source_value", item.getSourceValue() == null ? null : Fmt.clip(item.getSourceValue().getDisplayString(), 200));
+			mi.put("destination_value", item.getCurrentDestinationValue() == null ? null
+					: Fmt.clip(item.getCurrentDestinationValue().getDisplayString(), 200));
+			markup.add(mi);
+		}
+		out.put("markup", markup);
+		return ToolResult.json(out);
+	}
+
+	// -------------------------------------------------------------------------------------------
+	// status changes and markup
+
+	@SuppressWarnings("unchecked")
+	private static List<VTAssociation> chosen(VTSessionDB s, ToolArgs args, boolean defaultAllAccepted) {
+		Object ids = args.asMap().get("matches");
+		Object filter = args.asMap().get("filter");
+		Set<VTAssociation> out = new LinkedHashSet<>();
+		if (ids instanceof List<?> list && !list.isEmpty()) {
+			for (Object o : list) {
+				out.add(association(s, String.valueOf(o)));
+			}
+		}
+		else if (filter instanceof Map<?, ?> f) {
+			for (Row r : select(s, (Map<String, Object>) f)) {
+				out.add(r.match().getAssociation());
+			}
+		}
+		else if (defaultAllAccepted) {
+			for (VTAssociation a : s.getAssociationManager().getAssociations()) {
+				if (a.getStatus() == VTAssociationStatus.ACCEPTED) {
+					out.add(a);
+				}
+			}
+		}
+		else {
+			throw new ToolException("Pass 'matches' (ids from vt_matches) or 'filter'.");
+		}
+		if (out.size() > MAX_BULK) {
+			throw new ToolException("Selection has " + out.size() + " matches; narrow it below " + MAX_BULK + ".");
+		}
+		return new ArrayList<>(out);
+	}
+
+	private static ToolResult setStatus(GhidraContext ctx, ToolArgs args, String action) {
+		VTSessionDB s = sessions(ctx).resolve(args.string("session", null));
+		List<VTAssociation> sel = chosen(s, args, false);
+		List<Map<String, Object>> failed = new ArrayList<>();
+		int[] done = { 0 };
+		Writes.run(s, action + " " + sel.size() + " matches", () -> {
+			for (VTAssociation a : sel) {
+				try {
+					switch (action) {
+						case "accept" -> {
+							if (a.getStatus() != VTAssociationStatus.ACCEPTED) {
+								a.setAccepted();
+							}
+						}
+						case "reject" -> a.setRejected();
+						default -> a.clearStatus();
+					}
+					done[0]++;
+				}
+				catch (Exception e) {
+					failed.add(Map.of("match", id(a), "reason", String.valueOf(e.getMessage())));
+				}
+			}
+			return null;
+		});
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put(action.equals("clear") ? "cleared" : action + "ed", done[0]);
+		out.put("failed", failed);
+		return ToolResult.json(out);
+	}
+
+	private static final Map<String, List<VTMarkupType>> KINDS = new LinkedHashMap<>();
+	static {
+		KINDS.put("function_name", List.of(FunctionNameMarkupType.INSTANCE));
+		KINDS.put("function_signature", List.of(FunctionSignatureMarkupType.INSTANCE));
+		KINDS.put("plate_comment", List.of(PlateCommentMarkupType.INSTANCE));
+		KINDS.put("pre_comment", List.of(PreCommentMarkupType.INSTANCE));
+		KINDS.put("eol_comment", List.of(EolCommentMarkupType.INSTANCE));
+		KINDS.put("post_comment", List.of(PostCommentMarkupType.INSTANCE));
+		KINDS.put("repeatable_comment", List.of(RepeatableCommentMarkupType.INSTANCE));
+		KINDS.put("labels", List.of(LabelMarkupType.INSTANCE));
+		KINDS.put("data_type", List.of(DataTypeMarkupType.INSTANCE));
+		KINDS.put("comments", List.of(PlateCommentMarkupType.INSTANCE, PreCommentMarkupType.INSTANCE,
+			EolCommentMarkupType.INSTANCE, PostCommentMarkupType.INSTANCE, RepeatableCommentMarkupType.INSTANCE));
+	}
+
+	private static String kindName(VTMarkupType t) {
+		for (Map.Entry<String, List<VTMarkupType>> e : KINDS.entrySet()) {
+			if (e.getValue().size() == 1 && e.getValue().get(0) == t) {
+				return e.getKey();
+			}
+		}
+		return t.getDisplayName();
+	}
+
+	private static Set<VTMarkupType> kinds(String csv) {
+		Set<VTMarkupType> out = new LinkedHashSet<>();
+		if (csv == null || csv.isBlank() || csv.trim().equals("all")) {
+			KINDS.values().forEach(out::addAll);
+			return out;
+		}
+		for (String k : csv.split(",")) {
+			List<VTMarkupType> t = KINDS.get(k.trim().toLowerCase(Locale.ROOT));
+			if (t == null) {
+				throw new ToolException("Unknown markup kind '" + k.trim() + "'. Use: " + String.join(", ", KINDS.keySet()) + ", all.");
+			}
+			out.addAll(t);
+		}
+		return out;
+	}
+
+	private static boolean isComment(VTMarkupType t) {
+		return KINDS.get("comments").contains(t);
+	}
+
+	private static VTMarkupItemApplyActionType action(String mode, VTMarkupType t) {
+		return switch (mode) {
+			case "replace" -> VTMarkupItemApplyActionType.REPLACE;
+			case "replace_default_only" -> VTMarkupItemApplyActionType.REPLACE_DEFAULT_ONLY;
+			case "add" -> VTMarkupItemApplyActionType.ADD;
+			default -> {
+				if (isComment(t)) {
+					yield VTMarkupItemApplyActionType.ADD;
+				}
+				if (t == FunctionNameMarkupType.INSTANCE || t == LabelMarkupType.INSTANCE) {
+					yield VTMarkupItemApplyActionType.REPLACE_DEFAULT_ONLY;
+				}
+				yield VTMarkupItemApplyActionType.REPLACE;
+			}
+		};
+	}
+
+	/**
+	 * Ghidra's markup apply ignores the action argument and reads everything from options
+	 * ("now everything is options-based", MarkupItemImpl). Empty options mean defaults such as
+	 * "add as primary" for function names, so the action is converted into options here.
+	 * Note: convertOptionsToForceApplyOfMarkupItem mutates its argument (and returns a copy of
+	 * the previous state), which is the behaviour relied on.
+	 */
+	private static ToolOptions applyOptions(VTMarkupType t, VTMarkupItemApplyActionType act, boolean sourceNamespace) {
+		ToolOptions opts = new ToolOptions("BangerMCP VT apply");
+		t.convertOptionsToForceApplyOfMarkupItem(act, opts);
+		opts.setBoolean(VTOptionDefines.USE_NAMESPACE_FUNCTIONS, sourceNamespace);
+		return opts;
+	}
+
+	private static ToolResult applyMarkup(GhidraContext ctx, ToolArgs args) {
+		VTSessionDB s = sessions(ctx).resolve(args.string("session", null));
+		List<VTAssociation> sel = chosen(s, args, true);
+		Set<VTMarkupType> kinds = kinds(args.string("markup", null));
+		String mode = args.string("mode", "default").toLowerCase(Locale.ROOT);
+		boolean sourceNamespace = args.bool("use_source_namespace", true);
+		Map<String, Integer> applied = new LinkedHashMap<>();
+		List<Map<String, Object>> problems = new ArrayList<>();
+		int[] counts = { 0, 0, 0 }; // accepted now, skipped items, matches touched
+		Writes.run(s, "apply markup to " + sel.size() + " matches", () -> {
+			for (VTAssociation a : sel) {
+				VTAssociationStatus st = a.getStatus();
+				if (st == VTAssociationStatus.REJECTED || st == VTAssociationStatus.BLOCKED) {
+					problems.add(Map.of("match", id(a), "reason", "match is " + st.name().toLowerCase(Locale.ROOT)));
+					continue;
+				}
+				if (st == VTAssociationStatus.AVAILABLE) {
+					try {
+						a.setAccepted();
+						counts[0]++;
+					}
+					catch (Exception e) {
+						problems.add(Map.of("match", id(a), "reason", "cannot accept: " + e.getMessage()));
+						continue;
+					}
+				}
+				counts[2]++;
+				Collection<VTMarkupItem> items = a.getMarkupItems(TaskMonitor.DUMMY);
+				for (VTMarkupItem item : items) {
+					VTMarkupType t = item.getMarkupType();
+					if (!kinds.contains(t)) {
+						continue;
+					}
+					if (!item.canApply()) {
+						counts[1]++; // already applied, identical, or nothing to apply
+						continue;
+					}
+					VTMarkupItemApplyActionType act = action(mode, t);
+					if (!item.supportsApplyAction(act)) {
+						act = item.supportsApplyAction(VTMarkupItemApplyActionType.REPLACE)
+								? VTMarkupItemApplyActionType.REPLACE : null;
+					}
+					if (act == null) {
+						counts[1]++;
+						continue;
+					}
+					try {
+						item.apply(act, applyOptions(t, act, sourceNamespace));
+						if (item.getStatus().isUnappliable()) { // ADDED or REPLACED
+							applied.merge(kindName(t), 1, Integer::sum);
+						}
+						else {
+							counts[1]++; // declined, e.g. replace_default_only on a real name
+						}
+					}
+					catch (Exception e) {
+						problems.add(Map.of("match", id(a), "kind", kindName(t), "reason", String.valueOf(e.getMessage())));
+					}
+				}
+			}
+			return null;
+		});
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("matches", counts[2]);
+		out.put("newly_accepted", counts[0]);
+		out.put("applied", applied);
+		out.put("skipped_items", counts[1]);
+		out.put("problems", problems.size() > 50 ? problems.subList(0, 50) : problems);
+		out.put("next", "Save with vt_save_session to keep the destination changes.");
+		return ToolResult.json(out);
+	}
+}

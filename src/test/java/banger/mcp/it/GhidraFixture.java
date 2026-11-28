@@ -42,9 +42,9 @@ final class GhidraFixture {
 		final ToolRegistry registry;
 		final MutablePolicy policy = new MutablePolicy();
 
-		Session(GhidraProject project, Program program) {
-			this.program = program;
-			this.context = new GhidraContext(new FixedGhidraEnv(project.getProject(), List.of(program)));
+		Session(GhidraProject project, Program... programs) {
+			this.program = programs[0];
+			this.context = new GhidraContext(new FixedGhidraEnv(project.getProject(), List.of(programs)));
 			context.policy(policy);
 			this.registry = BangerMcp.tools(context);
 		}
@@ -93,9 +93,12 @@ final class GhidraFixture {
 	private final GhidraProject project;
 	private final Session read;
 	private Session writable;
+	private Session versionPair;
 
 	static boolean fixtureAvailable() {
-		return fixtureExe().isFile() && new File(fixtureExe().getParentFile(), "fixture.pdb").isFile();
+		File dir = fixtureExe().getParentFile();
+		return fixtureExe().isFile() && new File(dir, "fixture.pdb").isFile() &&
+			new File(dir, "fixture_v2.exe").isFile() && new File(dir, "fixture_v2.pdb").isFile();
 	}
 
 	static File fixtureExe() {
@@ -133,7 +136,7 @@ final class GhidraFixture {
 			"it_" + ProcessHandle.current().pid(), true);
 		// Analyzers that run scripts need the OSGi bundle host, as in analyzeHeadless.
 		GhidraScriptUtil.acquireBundleHostReference();
-		read = new Session(project, importAnalyzed("fixture.exe"));
+		read = new Session(project, importAnalyzed(fixtureExe(), "fixture.exe"));
 	}
 
 	Session read() {
@@ -142,14 +145,24 @@ final class GhidraFixture {
 
 	synchronized Session writable() throws Exception {
 		if (writable == null) {
-			writable = new Session(project, importAnalyzed("fixture_rw.exe"));
+			writable = new Session(project, importAnalyzed(fixtureExe(), "fixture_rw.exe"));
 		}
 		return writable;
 	}
 
+	/** v1 ("/vt_v1.exe") and v2 ("/vt_v2.exe") of the fixture, for version tracking. */
+	synchronized Session versionPair() throws Exception {
+		if (versionPair == null) {
+			File v2 = new File(fixtureExe().getParentFile(), "fixture_v2.exe");
+			versionPair = new Session(project, importAnalyzed(fixtureExe(), "vt_v1.exe"),
+				importAnalyzed(v2, "vt_v2.exe"));
+		}
+		return versionPair;
+	}
+
 	@SuppressWarnings("removal") // importProgram(File): ProgramLoader is the replacement, more ceremony for a test
-	private Program importAnalyzed(String name) throws Exception {
-		Program p = project.importProgram(fixtureExe());
+	private Program importAnalyzed(File file, String name) throws Exception {
+		Program p = project.importProgram(file);
 		int tx = p.startTransaction("Analysis");
 		try {
 			AutoAnalysisManager mgr = AutoAnalysisManager.getAnalysisManager(p);

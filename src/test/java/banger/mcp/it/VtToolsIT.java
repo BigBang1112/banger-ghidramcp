@@ -1,0 +1,173 @@
+package banger.mcp.it;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+import java.util.List;
+import java.util.Map;
+
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.MethodOrderer;
+import org.junit.jupiter.api.Order;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestMethodOrder;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+
+import banger.mcp.server.ToolResult;
+
+/**
+ * A manual version tracking workflow over MCP, v1 -> v2 of the fixture: annotate the old build,
+ * correlate, review, accept, and transfer the annotations to the new build. Steps build on each
+ * other, so they run in order.
+ */
+@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
+class VtToolsIT {
+
+	private static GhidraFixture.Session s;
+	private static String checksumMatch;
+	private static String colorMatch;
+
+	@BeforeAll
+	static void setUp() throws Exception {
+		assumeTrue(GhidraFixture.fixtureAvailable(),
+			"fixture not built: run test-fixtures/symbols/build-msvc.bat");
+		s = GhidraFixture.get().versionPair();
+	}
+
+	private static JsonObject obj(String tool, Map<String, Object> args) {
+		return s.json(tool, args).getAsJsonObject();
+	}
+
+	private static JsonObject findMatch(JsonArray rows, String sourceName) {
+		for (JsonElement e : rows) {
+			JsonObject o = e.getAsJsonObject();
+			if (sourceName.equals(o.get("source").getAsString())) {
+				return o;
+			}
+		}
+		throw new AssertionError("no match for " + sourceName + " in " + rows);
+	}
+
+	@Test
+	@Order(1)
+	void annotateTheOldBuildAndCreateASession() {
+		// The analyst's work in v1 that should carry over to v2.
+		obj("rename", Map.of("program", "vt_v1.exe", "target", "fixture::pick_color", "new_name", "fixture::color_for_index"));
+		obj("set_comment", Map.of("program", "vt_v1.exe", "target", "fixture::parse_packet", "comment", "Parses the BANG header (v1 notes)"));
+
+		JsonObject info = obj("vt_create_session", Map.of("source", "vt_v1.exe", "destination", "vt_v2.exe", "name", "it_session"));
+		assertEquals("/it_session", info.get("session").getAsString());
+		assertEquals("/vt_v2.exe", info.get("destination").getAsString());
+		assertTrue(obj("vt_list_sessions", Map.of()).toString().contains("/it_session"));
+	}
+
+	@Test
+	@Order(2)
+	void correlatorsRunAsJobs() {
+		JsonObject byName = obj("vt_run_correlator", Map.of("session", "it_session", "correlator", "Exact Symbol Name Match"));
+		assertEquals("done", byName.get("state").getAsString(), byName.toString());
+		assertTrue(byName.getAsJsonObject("result").get("matches").getAsInt() > 50);
+
+		// Substring names work when unique.
+		JsonObject byBytes = obj("vt_run_correlator", Map.of("session", "it_session", "correlator", "function bytes"));
+		assertEquals("Exact Function Bytes Match", byBytes.getAsJsonObject("result").get("correlator").getAsString());
+
+		assertTrue(s.callRaw("vt_run_correlator", Map.of("correlator", "symbol name")).text().contains("Ambiguous"));
+		JsonObject status = obj("job_status", Map.of("job_id", byName.get("job_id").getAsString()));
+		assertEquals("done", status.get("state").getAsString());
+	}
+
+	@Test
+	@Order(3)
+	void matchesFindChangedAndRenamedFunctions() {
+		JsonArray rows = obj("vt_matches", Map.of("type", "function", "query", "fixture", "unique", true, "limit", 200))
+				.getAsJsonArray("matches");
+		JsonObject checksum = findMatch(rows, "fixture::checksum");
+		assertEquals("Exact Symbol Name Match", checksum.get("correlator").getAsString());
+		checksumMatch = checksum.get("match").getAsString();
+
+		// Renamed in v1 by the analyst, renamed in v2 by the developer: only the bytes match.
+		JsonObject color = findMatch(rows, "fixture::color_for_index");
+		assertEquals("fixture::choose_color", color.get("destination").getAsString());
+		assertEquals("Exact Function Bytes Match", color.get("correlator").getAsString());
+		colorMatch = color.get("match").getAsString();
+
+		JsonObject filtered = obj("vt_matches", Map.of("correlator", "bytes", "min_similarity", "0.99"));
+		assertTrue(filtered.get("total").getAsInt() >= 1);
+	}
+
+	@Test
+	@Order(4)
+	void detailShowsTheDecompilerDiff() {
+		JsonObject changed = obj("vt_match_detail", Map.of("match", checksumMatch));
+		assertFalse(changed.get("decompiled_identical").getAsBoolean());
+		String diff = changed.get("diff").getAsString();
+		assertTrue(diff.contains("@@") && diff.contains("\n+"), diff);
+
+		JsonObject same = obj("vt_match_detail", Map.of("match", colorMatch));
+		assertTrue(same.get("decompiled_identical").getAsBoolean(), same.toString());
+		assertTrue(same.toString().contains("function_name"), "markup items listed: " + same);
+	}
+
+	@Test
+	@Order(5)
+	void acceptRejectAndClear() {
+		JsonObject acc = obj("vt_accept", Map.of("matches", List.of(checksumMatch, colorMatch)));
+		assertEquals(2, acc.get("accepted").getAsInt(), acc.toString());
+
+		String other = obj("vt_matches", Map.of("type", "function", "status", "available", "limit", 1))
+				.getAsJsonArray("matches").get(0).getAsJsonObject().get("match").getAsString();
+		assertEquals(1, obj("vt_reject", Map.of("matches", List.of(other))).get("rejected").getAsInt());
+		assertEquals(1, obj("vt_clear", Map.of("matches", List.of(other))).get("cleared").getAsInt());
+
+		ToolResult bulk = s.callRaw("vt_clear", Map.of("filter", Map.of("status", "accepted")));
+		assertTrue(bulk.isError() && bulk.text().contains("destructive"), bulk.text());
+
+		JsonObject info = obj("vt_session_info", Map.of());
+		assertEquals(2, info.get("accepted_functions").getAsInt(), info.toString());
+	}
+
+	@Test
+	@Order(6)
+	void markupCarriesTheAnnotationsOverAndUndoes() {
+		JsonObject r = obj("vt_apply_markup", Map.of("matches", List.of(colorMatch), "markup", "function_name", "mode", "replace"));
+		assertEquals(1, r.getAsJsonObject("applied").get("function_name").getAsInt(), r.toString());
+		String dstAddr = colorMatch.split("->")[1];
+		JsonObject dst = obj("get_function", Map.of("program", "vt_v2.exe", "target", dstAddr));
+		assertEquals("fixture::color_for_index", dst.get("name").getAsString(), dst.toString());
+
+		// The session is tied to the destination's undo history, so MCP undo reverts markup too.
+		obj("undo", Map.of("program", "vt_v2.exe"));
+		assertEquals("fixture::choose_color",
+			obj("get_function", Map.of("program", "vt_v2.exe", "target", dst.get("address").getAsString())).get("name").getAsString());
+
+		// Default mode keeps the developer's real name but adds the analyst's comments.
+		obj("vt_accept", Map.of("filter", Map.of("query", "parse_packet", "type", "function", "correlator", "Exact Symbol")));
+		JsonObject all = obj("vt_apply_markup", Map.of("markup", "function_name,comments"));
+		assertTrue(all.getAsJsonObject("applied").has("plate_comment"), all.toString());
+		JsonObject pp = obj("get_function", Map.of("program", "vt_v2.exe", "target", "fixture::parse_packet"));
+		assertTrue(pp.get("plate_comment").getAsString().contains("v1 notes"), pp.toString());
+		assertEquals("fixture::choose_color",
+			obj("get_function", Map.of("program", "vt_v2.exe", "target", "fixture::choose_color")).get("name").getAsString());
+	}
+
+	@Test
+	@Order(7)
+	void saveAndReopen() {
+		assertEquals("/it_session", obj("vt_save_session", Map.of()).get("saved").getAsString());
+		JsonObject info = obj("vt_open_session", Map.of("session", "/it_session"));
+		assertTrue(info.getAsJsonArray("match_sets").size() >= 2, info.toString());
+	}
+
+	@Test
+	@Order(8)
+	void jobsAreListed() {
+		assertTrue(obj("list_jobs", Map.of()).getAsJsonArray("jobs").size() >= 2);
+		assertTrue(s.callRaw("job_status", Map.of("job_id", "job-999")).isError());
+	}
+}

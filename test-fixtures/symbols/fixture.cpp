@@ -59,10 +59,25 @@ private:
 NOINLINE int checksum(const Packet &p) {
 	int sum = (int) p.magic ^ p.version ^ p.flags;
 	for (int i = 0; i < p.payload_length; i++) {
+#ifdef V2
+		sum = ((sum << 3) | (sum >> 29)) + p.payload[i]; // v2: rotate-and-add
+#else
 		sum = (sum << 1) ^ p.payload[i];
+#endif
 	}
 	return sum;
 }
+
+#ifdef V2
+// v2: new function
+NOINLINE bool validate_packet(const Packet &p) {
+	if (p.version > 3) {
+		std::puts("validate_packet: unsupported version");
+		return false;
+	}
+	return p.payload_length >= 0 && p.payload_length < 4096;
+}
+#endif
 
 NOINLINE int scale(int value) {
 	return value * 2;
@@ -87,6 +102,12 @@ NOINLINE bool parse_packet(const unsigned char *data, int length, Packet *out) {
 		std::puts("parse_packet: bad magic");
 		return false;
 	}
+#ifdef V2
+	if (data[4] == 0xff) { // v2: reject reserved version
+		std::puts("parse_packet: reserved version");
+		return false;
+	}
+#endif
 	out->version = (unsigned short) (data[4] | (data[5] << 8));
 	out->flags = (unsigned short) (data[6] | (data[7] << 8));
 	out->payload_length = length - 12;
@@ -96,6 +117,9 @@ NOINLINE bool parse_packet(const unsigned char *data, int length, Packet *out) {
 	return true;
 }
 
+#ifdef V2
+#define pick_color choose_color // v2: same code, renamed
+#endif
 NOINLINE Color pick_color(int n) {
 	switch (n % 3) {
 		case 0:
@@ -116,6 +140,9 @@ int main(int argc, char **argv) {
 	unsigned char buf[32] = { 'G', 'N', 'A', 'B', 1, 0, 2, 0 };
 	Packet p{};
 	if (parse_packet(buf, argc + 20, &p)) {
+#ifdef V2
+		if (validate_packet(p))
+#endif
 		std::printf("checksum=%d\n", checksum(p));
 	}
 

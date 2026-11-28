@@ -134,6 +134,9 @@ tasks.named('test', Test) {
 	// Ghidra installs a global deserialization filter at startup, which the JDK refuses once
 	// Gradle's worker has deserialized anything; Ghidra documents setting it up front instead.
 	jvmArgs '-Djdk.serialFilterFactory=ghidra.framework.remote.GhidraSerialFilterFactory'
+	// Ghidra's launcher forces en_US ("only en_US is supported"); e.g. VTScore breaks under
+	// locales that format 1000 as "1,000".
+	jvmArgs '-Duser.language=en', '-Duser.country=US'
 	testLogging {
 		events 'failed', 'skipped'
 		showStandardStreams = project.hasProperty('dump')

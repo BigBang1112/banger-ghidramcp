@@ -35,6 +35,23 @@ class ReadToolsIT {
 		return g.json(tool, args).getAsJsonObject();
 	}
 
+	/** 1-based line of the first line in fixture.cpp containing {@code text}. */
+	private static int lineOf(String text) {
+		try {
+			List<String> lines = java.nio.file.Files.readAllLines(
+				GhidraFixture.fixtureExe().toPath().resolveSibling("fixture.cpp"));
+			for (int i = 0; i < lines.size(); i++) {
+				if (lines.get(i).contains(text)) {
+					return i + 1;
+				}
+			}
+		}
+		catch (java.io.IOException e) {
+			throw new AssertionError(e);
+		}
+		throw new AssertionError("not in fixture.cpp: " + text);
+	}
+
 	private static List<String> names(JsonArray rows) {
 		List<String> out = new ArrayList<>();
 		for (JsonElement e : rows) {
@@ -116,7 +133,8 @@ class ReadToolsIT {
 		JsonObject r = obj("get_function", Map.of("target", "fixture::parse_packet"));
 		assertEquals(3, r.getAsJsonArray("parameters").size());
 		assertEquals("imported", r.get("signature_source").getAsString());
-		assertTrue(r.get("source_location").getAsString().endsWith("fixture.cpp:80"), r.toString());
+		int line = lineOf("NOINLINE bool parse_packet");
+		assertTrue(r.get("source_location").getAsString().endsWith("fixture.cpp:" + line), r.toString());
 		assertTrue(names(r.getAsJsonObject("callers").getAsJsonArray("functions")).contains("main"));
 	}
 
