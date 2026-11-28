@@ -30,10 +30,15 @@ esac
 
 export GHIDRA_HEADLESS_JAVA_OPTIONS="-Dapplication.settingsdir=$(win "$WORK/settings")"
 version="$(sed -n 's/^application.version=//p' "$GHIDRA/Ghidra/application.properties" | tr -d '\r')"
-ext="$WORK/settings/ghidra/ghidra_${version}_PUBLIC/Extensions"
-mkdir -p "$ext" "$WORK/project"
-unzip -q "$ZIP" -d "$ext"
-echo "Installed $(basename "$ZIP") into $ext"
+# Ghidra names the folder "ghidra" when the settings dir is inside the user's home, and
+# "<user>-ghidra" otherwise (mktemp gives /tmp on Linux), so install into both.
+mkdir -p "$WORK/project"
+for app in ghidra "${USER:-${USERNAME:-$(id -un)}}-ghidra"; do
+	ext="$WORK/settings/$app/ghidra_${version}_PUBLIC/Extensions"
+	mkdir -p "$ext"
+	unzip -q "$ZIP" -d "$ext"
+	echo "Installed $(basename "$ZIP") into $ext"
+done
 
 headless "$(win "$WORK/project")" smoke -import "$(win "$V1")" "$(win "$V2")" > "$WORK/import.log" 2>&1 \
 	|| { tail -50 "$WORK/import.log"; exit 1; }
