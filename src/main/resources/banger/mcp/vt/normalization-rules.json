@@ -1,0 +1,82 @@
+{
+  "comment": "Rewrites applied, in order, to symbol names before comparing builds. Each removes a part of a compiler-generated name that changes between builds even when the code does not. Patterns are Java regular expressions; replacements may use $1.",
+  "rules": [
+    {
+      "name": "msvc_anonymous_namespace_hash",
+      "pattern": "\\?A0x[0-9a-fA-F]{8}",
+      "replacement": "?A0x*",
+      "description": "MSVC mangles anonymous namespaces with a per-build hash: ?A0x1b2c3d4e"
+    },
+    {
+      "name": "msvc_lambda_hash",
+      "pattern": "<lambda_[0-9a-fA-F]{32}>",
+      "replacement": "<lambda>",
+      "description": "MSVC lambda closure classes carry a hash: <lambda_0499449c8a01e0e48341966fae0ed695>"
+    },
+    {
+      "name": "msvc_lambda_ordinal",
+      "pattern": "<lambda_\\d+>",
+      "replacement": "<lambda>",
+      "description": "Older MSVC numbers lambdas: <lambda_1>"
+    },
+    {
+      "name": "msvc_local_static_scope",
+      "pattern": "`\\d+'",
+      "replacement": "`N'",
+      "description": "Scope numbers of function-local statics: func::`2'::var"
+    },
+    {
+      "name": "msvc_block_scope",
+      "pattern": "::__l\\d+::",
+      "replacement": "::__lN::",
+      "description": "Block scope numbers: func::__l2::<lambda>"
+    },
+    {
+      "name": "gcc_lambda_ordinal",
+      "pattern": "\\{lambda\\(([^)]*)\\)#\\d+\\}",
+      "replacement": "{lambda($1)#N}",
+      "description": "GCC/Clang demangled lambdas: {lambda(int)#2}"
+    },
+    {
+      "name": "clang_lambda_ordinal",
+      "pattern": "\\$_\\d+\\b",
+      "replacement": "\\$_N",
+      "description": "Clang anonymous closure types: $_7"
+    },
+    {
+      "name": "gcc_unnamed_type_ordinal",
+      "pattern": "\\{unnamed type#\\d+\\}",
+      "replacement": "{unnamed type#N}",
+      "description": "GCC unnamed types: {unnamed type#1}"
+    },
+    {
+      "name": "gcc_clone_suffix",
+      "pattern": "\\.(constprop|isra|part|cold|lto_priv|llvm)\\.\\d+",
+      "replacement": ".$1.N",
+      "description": "Compiler clones: foo.constprop.0, foo.part.3, foo.cold.1"
+    },
+    {
+      "name": "gcc_anonymous_namespace_ordinal",
+      "pattern": "_GLOBAL__N_\\d+",
+      "replacement": "_GLOBAL__N_N",
+      "description": "GCC anonymous namespace labels: _GLOBAL__N_1"
+    },
+    {
+      "name": "msvc_loop_label",
+      "pattern": "^\\$LN\\d+$",
+      "replacement": "$LN",
+      "description": "MSVC local labels: $LN12"
+    }
+  ],
+  "ignored_prefixes": [
+    "FUN_", "DAT_", "LAB_", "SUB_", "thunk_FUN_", "PTR_", "switchD_", "caseD_",
+    "s_", "u_", "unicode_", "BYTE_", "WORD_", "DWORD_", "QWORD_", "Elf", "EXT_FUN_"
+  ],
+  "ignored_patterns": [
+    "^\\.[A-Za-z]",
+    "^\\$LN\\d*$",
+    "^\\$x$",
+    "^\\$d$",
+    "^\\$t$"
+  ]
+}

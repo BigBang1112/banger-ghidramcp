@@ -72,7 +72,7 @@ public final class VtTools {
 	private VtTools() {
 	}
 
-	private static VtSessions sessions(GhidraContext ctx) {
+	static VtSessions sessions(GhidraContext ctx) {
 		return ctx.service(VtSessions.class, () -> new VtSessions(ctx));
 	}
 

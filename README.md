@@ -6,7 +6,7 @@ An MCP server that runs **inside Ghidra**, so AI assistants such as Claude Code 
 - Speaks both MCP protocol generations (2025-11-25 and earlier, and the stateless 2026-07-28 revision) on one URL.
 - Listens on `127.0.0.1` only and rejects browser origins and foreign `Host` headers.
 
-> Status: early development (milestone M3: read tools, edits, UI context, version tracking). See [PLAN.md](PLAN.md) for the roadmap.
+> Status: early development (milestone M4: read tools, edits, UI context, manual and automatic version tracking, patch-diff reports). See [PLAN.md](PLAN.md) for the roadmap.
 
 ## Requirements
 
@@ -114,10 +114,36 @@ Version tracking matches an older, annotated build (the *source*) against a newe
 | `vt_save_session` | Saves the session and the destination program |
 | `job_status` / `job_cancel` / `list_jobs` | Background jobs (`wait_seconds` avoids polling) |
 
-A typical first pass for builds with symbols:
-1. `vt_run_correlator` with "Exact Symbol Name Match", then "Exact Function Bytes Match".
-2. `vt_matches` to review them.
-3. `vt_accept` and `vt_apply_markup`.
+**Automatic, symbols-first** (recommended for builds with PDB or DWARF):
+
+| Tool | Purpose |
+|---|---|
+| `vt_preflight` | Same language? Both analyzed? Destination writable? How well is each side symbolized? |
+| `vt_run_pipeline` | One call. Creates the session if you pass `source` and `destination`, then runs the steps below. |
+| `vt_diff_report` | Patch diff as Markdown or JSON (details below) |
+
+The steps `vt_run_pipeline` runs, in order:
+1. Exact mangled names.
+2. Normalized symbol names, ignoring per-build lambda and anonymous-namespace hashes and scope or clone ordinals.
+3. Exact bytes, instructions and mnemonics.
+4. Exact data.
+5. References.
+6. Implied matches.
+7. Conflict resolution.
+
+Byte and reference matches are only accepted when the names don't contradict them, or when the pair clearly looks like a rename. Everything else is left for you to review.
+
+`vt_diff_report` labels every matched function:
+- **identical**: same bytes;
+- **relocated_only**: only addresses moved;
+- **codegen_only**: same decompiled logic;
+- **changed**: ranked by size of change, with calls and strings added or removed and signature changes.
+
+It also lists functions that exist in only one build, and renamed functions.
+
+The two custom correlators (*BangerMCP: Exact Mangled Name Match* and *BangerMCP: Normalized Symbol Name Match*) also show up in Ghidra's own Version Tracking tool. The normalization rules are in [normalization-rules.json](src/main/resources/banger/mcp/vt/normalization-rules.json).
+
+**Manual:** `vt_run_correlator` with "Exact Symbol Name Match", then "Exact Function Bytes Match". Review with `vt_matches`, then use `vt_accept` and `vt_apply_markup`.
 
 Version tracking writes into the destination, so it can't be read-only. When headless, run without `-readOnly`.
 

@@ -18,6 +18,10 @@ class VtDumpIT {
 		assumeTrue(GhidraFixture.fixtureAvailable(), "fixture not built");
 		GhidraFixture.Session g = GhidraFixture.get().versionPair();
 		Map<String, Map<String, Object>> calls = new LinkedHashMap<>();
+		for (String prog : new String[] { "vt_v1.exe", "vt_v2.exe" }) {
+			calls.put("search_symbols" + " ".repeat(prog.length() % 7 + (prog.contains("2") ? 1 : 0)),
+				Map.of("program", prog, "query", "lambda|A0x|anonymous|`|\\$", "mode", "regex", "limit", 60));
+		}
 		calls.put("vt_list_correlators", Map.of());
 		calls.put("vt_create_session", Map.of("source", "vt_v1.exe", "destination", "vt_v2.exe", "name", "dump_session"));
 		calls.put("vt_run_correlator", Map.of("correlator", "Exact Symbol Name Match"));
@@ -29,6 +33,10 @@ class VtDumpIT {
 			sb.append("===== ").append(tool).append(' ').append(args).append('\n');
 			sb.append(g.callRaw(tool.trim(), args).text()).append("\n\n");
 		});
+		GhidraFixture.Session p = GhidraFixture.get().pair("dump");
+		sb.append("===== vt_run_pipeline\n").append(p.call("vt_run_pipeline",
+			Map.of("source", "dump_v1.exe", "destination", "dump_v2.exe", "wait_seconds", 60))).append("\n\n");
+		sb.append("===== vt_diff_report (markdown)\n").append(p.call("vt_diff_report", Map.of("wait_seconds", 60))).append("\n");
 		Path out = Path.of("build", "it-ghidra", "vt-dump.txt");
 		Files.writeString(out, sb.toString());
 	}

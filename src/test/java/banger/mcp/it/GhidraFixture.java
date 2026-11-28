@@ -93,7 +93,7 @@ final class GhidraFixture {
 	private final GhidraProject project;
 	private final Session read;
 	private Session writable;
-	private Session versionPair;
+	private final java.util.Map<String, Session> pairs = new java.util.HashMap<>();
 
 	static boolean fixtureAvailable() {
 		File dir = fixtureExe().getParentFile();
@@ -151,13 +151,20 @@ final class GhidraFixture {
 	}
 
 	/** v1 ("/vt_v1.exe") and v2 ("/vt_v2.exe") of the fixture, for version tracking. */
-	synchronized Session versionPair() throws Exception {
-		if (versionPair == null) {
+	Session versionPair() throws Exception {
+		return pair("vt");
+	}
+
+	/** A separate v1/v2 pair ("/<prefix>_v1.exe", "/<prefix>_v2.exe") so tests do not share edits. */
+	synchronized Session pair(String prefix) throws Exception {
+		Session s = pairs.get(prefix);
+		if (s == null) {
 			File v2 = new File(fixtureExe().getParentFile(), "fixture_v2.exe");
-			versionPair = new Session(project, importAnalyzed(fixtureExe(), "vt_v1.exe"),
-				importAnalyzed(v2, "vt_v2.exe"));
+			s = new Session(project, importAnalyzed(fixtureExe(), prefix + "_v1.exe"),
+				importAnalyzed(v2, prefix + "_v2.exe"));
+			pairs.put(prefix, s);
 		}
-		return versionPair;
+		return s;
 	}
 
 	@SuppressWarnings("removal") // importProgram(File): ProgramLoader is the replacement, more ceremony for a test

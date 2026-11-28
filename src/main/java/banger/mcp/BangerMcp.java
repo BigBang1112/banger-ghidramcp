@@ -11,6 +11,7 @@ import banger.mcp.tools.CoreTools;
 import banger.mcp.tools.DataTools;
 import banger.mcp.tools.FunctionTools;
 import banger.mcp.tools.JobTools;
+import banger.mcp.tools.VtPipelineTools;
 import banger.mcp.tools.VtTools;
 import banger.mcp.tools.SymbolTools;
 import banger.mcp.tools.WriteTools;
@@ -81,6 +82,7 @@ public final class BangerMcp {
 		WriteTools.register(registry, ctx);
 		JobTools.register(registry, ctx);
 		VtTools.register(registry, ctx);
+		VtPipelineTools.register(registry, ctx);
 		return registry;
 	}
 

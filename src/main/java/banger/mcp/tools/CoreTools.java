@@ -77,7 +77,7 @@ public final class CoreTools {
 				"FUN_ names, how many have signatures and source-line info, and gives a verdict " +
 				"(symbolized / partial / stripped). Use it first to decide how far to trust names.",
 			Schema.object().program().build(),
-			ToolDef.Hints.READ_ONLY, args -> symbolCoverage(ctx.program(args))));
+			ToolDef.Hints.READ_ONLY, args -> ToolResult.json(coverage(ctx.program(args)))));
 	}
 
 	private static ToolResult ping(GhidraContext ctx) {
@@ -192,7 +192,8 @@ public final class CoreTools {
 		return m;
 	}
 
-	private static ToolResult symbolCoverage(Program p) {
+	/** Symbol quality figures for one program (also used by version tracking preflight). */
+	public static Map<String, Object> coverage(Program p) {
 		SourceFileManager sfm = p.getSourceFileManager();
 		Map<SourceType, Integer> bySource = new EnumMap<>(SourceType.class);
 		int total = 0, thunks = 0, withSignature = 0, withLines = 0;
@@ -253,6 +254,6 @@ public final class CoreTools {
 		out.put("with_source_lines", withLines);
 		out.putAll(debug);
 		out.put("notes", notes);
-		return ToolResult.json(out);
+		return out;
 	}
 }
