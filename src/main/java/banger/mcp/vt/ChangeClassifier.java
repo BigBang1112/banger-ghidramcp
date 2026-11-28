@@ -43,7 +43,7 @@ import ghidra.util.task.TaskMonitor;
 public final class ChangeClassifier {
 
 	public enum Kind {
-		IDENTICAL, RELOCATED_ONLY, CODEGEN_ONLY, CHANGED;
+		IDENTICAL, RELOCATED_ONLY, CODEGEN_ONLY, CONSISTENT, CHANGED;
 
 		public String key() {
 			return name().toLowerCase();
@@ -68,12 +68,14 @@ public final class ChangeClassifier {
 	private final Map<Address, Address> accepted = new HashMap<>();
 	private final Map<String, String> renames = new LinkedHashMap<>();
 	private Pattern renamePattern;
+	private final boolean crossArch;
 
 	public ChangeClassifier(VTSessionDB session, DecompilerPool decompilers) {
 		this.session = session;
 		this.decompilers = decompilers;
 		this.src = session.getSourceProgram();
 		this.dst = session.getDestinationProgram();
+		this.crossArch = Preflight.isCrossArchitecture(src, dst);
 		for (VTAssociation a : session.getAssociationManager().getAssociations()) {
 			if (a.getStatus() != VTAssociationStatus.ACCEPTED || a.getType() != VTAssociationType.FUNCTION) {
 				continue;
@@ -98,8 +100,20 @@ public final class ChangeClassifier {
 		return accepted;
 	}
 
+	/** Builds for different instruction sets: code is not compared, only calls and strings. */
+	public boolean crossArchitecture() {
+		return crossArch;
+	}
+
 	public Result classify(Function sf, Function df, TaskMonitor monitor) throws CancelledException {
 		Map<String, Object> d = new LinkedHashMap<>();
+		if (crossArch) {
+			// Instructions, constants and offsets all differ by pointer size; what the function
+			// calls and which strings it uses do not.
+			calls(sf, df, d, monitor);
+			strings(sf, df, d, CROSS_ARCH_MIN_STRING);
+			return new Result(d.isEmpty() ? Kind.CONSISTENT : Kind.CHANGED, d);
+		}
 		boolean sameSize = sf.getBody().getNumAddresses() == df.getBody().getNumAddresses();
 		if (sameSize && hash(ExactBytesFunctionHasher.INSTANCE, sf, monitor) == hash(ExactBytesFunctionHasher.INSTANCE, df, monitor)) {
 			return new Result(Kind.IDENTICAL, d);
@@ -173,6 +187,7 @@ public final class ChangeClassifier {
 			dstCallees.put(r.getEntryPoint(), r);
 		}
 		Set<String> removed = new TreeSet<>();
+		List<Function> unmappedSrc = new ArrayList<>();
 		Set<Address> mappedDst = new java.util.HashSet<>();
 		for (Function c : sf.getCalledFunctions(monitor)) {
 			Function r = resolve(c);
@@ -186,6 +201,23 @@ public final class ChangeClassifier {
 			}
 			if (mapped != null && dstCallees.containsKey(mapped)) {
 				mappedDst.add(mapped);
+			}
+			else {
+				unmappedSrc.add(r);
+			}
+		}
+		// Not matched (imports, unmatched library code): same name counts as the same callee.
+		// The key ignores x86 C decoration (_name, _name@8) and the import library namespace.
+		Map<String, Address> dstByName = new HashMap<>();
+		dstCallees.forEach((addr, f) -> {
+			if (!mappedDst.contains(addr)) {
+				dstByName.putIfAbsent(calleeKey(f), addr);
+			}
+		});
+		for (Function r : unmappedSrc) {
+			Address byName = dstByName.remove(calleeKey(r));
+			if (byName != null) {
+				mappedDst.add(byName);
 			}
 			else {
 				removed.add(r.getName(true));
@@ -203,6 +235,12 @@ public final class ChangeClassifier {
 		if (!removed.isEmpty()) {
 			d.put("calls_removed", removed);
 		}
+	}
+
+	private static final Pattern DECORATION = Pattern.compile("^_+|@\\d+$");
+
+	private static String calleeKey(Function f) {
+		return DECORATION.matcher(f.getName()).replaceAll("");
 	}
 
 	private static Function resolve(Function f) {
@@ -225,9 +263,21 @@ public final class ChangeClassifier {
 		return null;
 	}
 
+	/**
+	 * Across architectures, short literals (up to 16 bytes) are not compared: one compiler loads
+	 * them from data while another stores them as immediates, e.g. an inlined strncpy.
+	 */
+	private static final int CROSS_ARCH_MIN_STRING = 17;
+
 	private static void strings(Function sf, Function df, Map<String, Object> d) {
+		strings(sf, df, d, 0);
+	}
+
+	private static void strings(Function sf, Function df, Map<String, Object> d, int minLength) {
 		Set<String> a = stringsUsed(sf);
 		Set<String> b = stringsUsed(df);
+		a.removeIf(x -> x.length() < minLength);
+		b.removeIf(x -> x.length() < minLength);
 		Set<String> added = new TreeSet<>(b);
 		added.removeAll(a);
 		Set<String> removed = new TreeSet<>(a);

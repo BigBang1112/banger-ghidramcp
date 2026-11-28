@@ -6,6 +6,7 @@ import java.util.Map;
 
 import banger.mcp.ghidra.GhidraContext;
 import banger.mcp.ghidra.Jobs;
+import banger.mcp.ghidra.Writes;
 import banger.mcp.server.Schema;
 import banger.mcp.server.ToolArgs;
 import banger.mcp.server.ToolDef;
@@ -16,9 +17,11 @@ import banger.mcp.vt.DiffReport;
 import banger.mcp.vt.Preflight;
 import banger.mcp.vt.QualityReport;
 import banger.mcp.vt.SymbolsFirstPipeline;
+import banger.mcp.vt.TypePorter;
 import banger.mcp.vt.UnmatchedSuggestions;
 import banger.mcp.vt.VtSessions;
 import ghidra.feature.vt.api.db.VTSessionDB;
+import ghidra.program.model.data.DataType;
 import ghidra.program.model.listing.Program;
 
 /** Automatic, symbols-first version tracking and the patch-diff report. */
@@ -29,9 +32,10 @@ public final class VtPipelineTools {
 
 	public static void register(ToolRegistry registry, GhidraContext ctx) {
 		registry.register(new ToolDef("vt_preflight", "VT preflight",
-			"Checks whether two programs can be version-tracked well before starting: same " +
-				"language, both analyzed, writable destination, and how well each is " +
-				"symbolized. Pass a session, or source and destination.",
+			"Checks whether two programs can be version-tracked well before starting: both " +
+				"analyzed, writable destination, how well each is symbolized, and whether they are " +
+				"different architectures (for example x86-64 and x86), which selects the " +
+				"cross-architecture profile. Pass a session, or source and destination.",
 			Schema.object()
 					.string("session", "An existing session.")
 					.string("source", "Source program (instead of session).")
@@ -45,11 +49,14 @@ public final class VtPipelineTools {
 		registry.register(new ToolDef("vt_run_pipeline", "Run symbols-first auto VT",
 			"Automatic version tracking tuned for builds with symbols. In order: exact mangled " +
 				"names, normalized symbol names (ignoring per-build lambda/namespace hashes), " +
-				"exact bytes, exact instructions, exact mnemonics, exact data, references, " +
-				"implied matches, BSim similarity proposals, then conflict resolution. Byte and reference matches are only " +
+				"exact bytes, exact instructions, exact mnemonics, vtable slots, rare string " +
+				"references, exact data, references, implied matches, BSim similarity proposals, " +
+				"then conflict resolution. Code, vtable and reference matches are only " +
 				"auto-accepted when the names do not contradict them (or look like a rename). " +
-				"Everything else is left for review. Pass a session, or source and destination " +
-				"to create one. Runs as a job.",
+				"Between architectures (x86-64 and x86, detected automatically) the byte, " +
+				"instruction and mnemonic steps are skipped and MSVC mangled names are compared " +
+				"without __ptr64 and calling conventions. Everything else is left for review. " +
+				"Pass a session, or source and destination to create one. Runs as a job.",
 			Schema.object()
 					.string("session", "Existing session to extend.")
 					.string("source", "Source (old, annotated) program, to create a new session.")
@@ -60,6 +67,8 @@ public final class VtPipelineTools {
 					.integer("min_implied_votes", "Accepted matches that must imply a match before it is accepted (default 2).")
 					.bool("auto_accept", "Accept confident matches (default true). False only proposes them.")
 					.bool("bsim", "Add BSim similarity proposals for review (never auto-accepted; default true).")
+					.choice("profile", "auto (default: cross_arch when the languages differ), same_arch or cross_arch.",
+						"auto", "same_arch", "cross_arch")
 					.integer("wait_seconds", "Wait up to this long for the job (0-60, default 45).")
 					.build(),
 			ToolDef.Hints.WRITE, args -> runPipeline(ctx, args)));
@@ -69,7 +78,9 @@ public final class VtPipelineTools {
 				"classified as identical, relocated_only (only addresses moved), codegen_only " +
 				"(same logic, different instructions) or changed. Changed functions are ranked by " +
 				"size of change, with calls and strings added/removed and signature changes. Also " +
-				"lists functions only in one build and renamed functions. Runs as a job.",
+				"lists functions only in one build and renamed functions. Between architectures, " +
+				"code is not compared: pairs are consistent (same calls and strings through the " +
+				"matches) or changed. Runs as a job.",
 			Schema.object()
 					.string("session", "Session (default: the only open one).")
 					.choice("format", "markdown (default) or json.", "markdown", "json")
@@ -101,6 +112,27 @@ public final class VtPipelineTools {
 					monitor -> QualityReport.build(p[0], p[1], s, monitor));
 				return ToolResult.json(ctx.jobs().await(job.id(), Math.clamp(args.integer("wait_seconds", 45), 0, 60)).describe());
 			}));
+
+		registry.register(new ToolDef("vt_port_types", "Port data types",
+			"Copies structures, unions, typedefs and enums from the source program to the " +
+				"destination and recomputes their layout for the destination's pointer size and " +
+				"alignment, for version tracking between x86-64 and x86 (Ghidra's copy keeps byte " +
+				"offsets, which breaks every struct with a pointer in it). Fields are kept in order; " +
+				"pointers become destination-sized; nested and pointed-to types are ported too. " +
+				"Reports each composite's size and moved fields, and flags pointer-sized unknown " +
+				"fields and source layouts that are not natural. Types that already exist in the " +
+				"destination are kept unless overwrite is set. Use dry_run to see the result first.",
+			Schema.object()
+					.string("session", "Session whose programs to use (default: the only open one).")
+					.string("source", "Source program (instead of session).")
+					.string("destination", "Destination program (instead of session).")
+					.array("types", "Type names or full paths ('/fixture.pdb/fixture/Packet').", Map.of("type", "string"))
+					.string("category", "Instead of types: every composite, typedef and enum in this source category.")
+					.bool("recursive", "With category: include subcategories (default true).")
+					.bool("overwrite", "Replace types that already exist in the destination (destructive; default false).")
+					.bool("dry_run", "Compute and report, then roll back (default false).")
+					.build(),
+			ToolDef.Hints.WRITE, args -> portTypes(ctx, args)));
 
 		registry.register(new ToolDef("vt_unmatched", "Unmatched functions",
 			"Functions with no accepted match, largest first, each with ranked candidates from the " +
@@ -159,7 +191,7 @@ public final class VtPipelineTools {
 		}
 		SymbolsFirstPipeline.Options opt = new SymbolsFirstPipeline.Options(args.bool("include_data", true),
 			minRef, Math.max(1, args.integer("min_implied_votes", 2)), args.bool("auto_accept", true),
-			args.bool("bsim", true));
+			args.bool("bsim", true), SymbolsFirstPipeline.Profile.parse(args.string("profile", "auto")));
 		VTSessionDB session = s;
 		Jobs.Job job = ctx.jobs().submit("vt_run_pipeline: " + s.getName(),
 			monitor -> new SymbolsFirstPipeline(session, opt).run(monitor));
@@ -188,6 +220,41 @@ public final class VtPipelineTools {
 			return ToolResult.text(String.valueOf(r.get("markdown")));
 		}
 		return ToolResult.json(done.describe());
+	}
+
+	private static ToolResult portTypes(GhidraContext ctx, ToolArgs args) {
+		Program[] p = programs(ctx, args);
+		boolean overwrite = args.bool("overwrite", false);
+		boolean dryRun = args.bool("dry_run", false);
+		if (overwrite && !dryRun) {
+			ctx.policy().requireDestructive("vt_port_types with overwrite");
+		}
+		TypePorter porter = new TypePorter(p[0], p[1], overwrite);
+		List<DataType> roots;
+		if (args.asMap().get("types") instanceof List<?> names && !names.isEmpty()) {
+			roots = porter.find(names.stream().map(String::valueOf).toList());
+		}
+		else if (args.has("category")) {
+			roots = porter.inCategory(args.requireString("category"), args.bool("recursive", true));
+		}
+		else {
+			throw new ToolException("Pass types (names or paths) or a category.");
+		}
+		Program dst = p[1];
+		int tx = dst.startTransaction(Writes.TX_PREFIX + "port " + roots.size() + " types from " + p[0].getName());
+		boolean commit = false;
+		try {
+			Map<String, Object> out = new LinkedHashMap<>();
+			out.put("source", p[0].getDomainFile().getPathname());
+			out.put("destination", dst.getDomainFile().getPathname());
+			out.put("dry_run", dryRun);
+			out.putAll(porter.port(roots));
+			commit = !dryRun;
+			return ToolResult.json(out);
+		}
+		finally {
+			dst.endTransaction(tx, commit);
+		}
 	}
 
 	private static String strip(String n) {

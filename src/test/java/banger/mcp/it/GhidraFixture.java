@@ -103,7 +103,11 @@ final class GhidraFixture {
 
 	/** Which build of the fixture: MSVC PE + PDB (Windows) or ELF + DWARF (GCC/Clang/zig). */
 	enum Flavor {
-		MSVC("fixture.exe", "fixture_v2.exe"), DWARF("fixture_dwarf", "fixture_dwarf_v2");
+		MSVC("fixture.exe", "fixture_v2.exe"), DWARF("fixture_dwarf", "fixture_dwarf_v2"),
+		/** The same source as x64 (v1) and 32-bit x86 (v2), both MSVC + PDB. */
+		MSVC_CROSS("fixture.exe", "fixture_x86.exe"),
+		/** x86-64 (v1) and 32-bit i386 (v1) ELF + DWARF. */
+		DWARF_CROSS("fixture_dwarf", "fixture_dwarf_x86");
 
 		final String v1;
 		final String v2;
@@ -120,6 +124,10 @@ final class GhidraFixture {
 		boolean available() {
 			if (this == MSVC) {
 				return fixtureAvailable();
+			}
+			if (this == MSVC_CROSS) {
+				return file(v1).isFile() && file("fixture.pdb").isFile() && file(v2).isFile() &&
+					file("fixture_x86.pdb").isFile();
 			}
 			return file(v1).isFile() && file(v2).isFile();
 		}

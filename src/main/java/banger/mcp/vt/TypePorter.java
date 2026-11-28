@@ -1,0 +1,400 @@
+package banger.mcp.vt;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import banger.mcp.server.ToolException;
+import ghidra.program.model.data.Array;
+import ghidra.program.model.data.ArrayDataType;
+import ghidra.program.model.data.BitFieldDataType;
+import ghidra.program.model.data.BuiltInDataType;
+import ghidra.program.model.data.Category;
+import ghidra.program.model.data.CategoryPath;
+import ghidra.program.model.data.Composite;
+import ghidra.program.model.data.DataType;
+import ghidra.program.model.data.DataTypeComponent;
+import ghidra.program.model.data.DataTypeConflictHandler;
+import ghidra.program.model.data.DataTypeManager;
+import ghidra.program.model.data.Enum;
+import ghidra.program.model.data.FunctionDefinition;
+import ghidra.program.model.data.FunctionDefinitionDataType;
+import ghidra.program.model.data.ParameterDefinition;
+import ghidra.program.model.data.ParameterDefinitionImpl;
+import ghidra.program.model.data.Pointer;
+import ghidra.program.model.data.PointerDataType;
+import ghidra.program.model.data.Structure;
+import ghidra.program.model.data.StructureDataType;
+import ghidra.program.model.data.TypeDef;
+import ghidra.program.model.data.TypedefDataType;
+import ghidra.program.model.data.Undefined;
+import ghidra.program.model.data.Union;
+import ghidra.program.model.data.UnionDataType;
+import ghidra.program.model.listing.Program;
+
+/**
+ * Copies data types from one program to another and recomputes their layout for the
+ * destination's data organization (pointer size, alignment). Ghidra's own copy keeps byte
+ * offsets, which is right between builds of one architecture and wrong between x86-64 and
+ * x86: a {@code struct { void *p; int n; }} must go from 16 bytes with {@code n} at 8 to 8
+ * bytes with {@code n} at 4.
+ * <p>
+ * Structures and unions are rebuilt from their defined fields in order (padding and undefined
+ * filler are dropped and recomputed); pointers become destination-sized pointers to the ported
+ * pointee; arrays, typedefs and function definitions are ported recursively; enums are copied.
+ * A source structure whose offsets are not its natural layout (packing pragmas, explicit
+ * padding) is ported anyway and flagged. Pointer-sized unknown fields ({@code undefined8} on
+ * x86-64) are kept as they are and flagged, since they may be pointers. Must run inside a
+ * transaction on the destination.
+ */
+public final class TypePorter {
+
+	private final Program src;
+	private final Program dst;
+	private final DataTypeManager dtm;
+	private final boolean overwrite;
+	private final int srcPtr;
+	private final int dstPtr;
+
+	/** Source type -> destination type, for everything ported or kept. */
+	private final Map<DataType, DataType> ported = new IdentityHashMap<>();
+	/** Destination composites created (or cleared) by this run that still need fields. */
+	private final Map<DataType, Composite> shells = new IdentityHashMap<>();
+	private final Set<DataType> filled = new HashSet<>();
+	private final List<Map<String, Object>> report = new ArrayList<>();
+	private final List<String> kept = new ArrayList<>();
+
+	public TypePorter(Program src, Program dst, boolean overwrite) {
+		this.src = src;
+		this.dst = dst;
+		this.dtm = dst.getDataTypeManager();
+		this.overwrite = overwrite;
+		this.srcPtr = src.getDataTypeManager().getDataOrganization().getPointerSize();
+		this.dstPtr = dtm.getDataOrganization().getPointerSize();
+	}
+
+	/** Finds source types by full path ("/cat/Name") or by name (must be unique). */
+	public List<DataType> find(List<String> names) {
+		DataTypeManager sdtm = src.getDataTypeManager();
+		List<DataType> out = new ArrayList<>();
+		for (String n : names) {
+			if (n.startsWith("/")) {
+				DataType t = sdtm.getDataType(n);
+				if (t == null) {
+					throw new ToolException("No type " + n + " in " + src.getName() + ".");
+				}
+				out.add(t);
+				continue;
+			}
+			List<DataType> found = new ArrayList<>();
+			sdtm.findDataTypes(n, found);
+			found.removeIf(t -> t instanceof BuiltInDataType);
+			if (found.isEmpty()) {
+				throw new ToolException("No type named " + n + " in " + src.getName() + " (try search_types).");
+			}
+			if (found.size() > 1) {
+				throw new ToolException("Type name " + n + " is ambiguous; use a path: " +
+					found.stream().map(DataType::getPathName).toList());
+			}
+			out.add(found.get(0));
+		}
+		return out;
+	}
+
+	/** Every structure, union, typedef and enum in a source category, optionally recursive. */
+	public List<DataType> inCategory(String path, boolean recursive) {
+		Category c = src.getDataTypeManager().getCategory(new CategoryPath(path));
+		if (c == null) {
+			throw new ToolException("No category " + path + " in " + src.getName() + ".");
+		}
+		List<DataType> out = new ArrayList<>();
+		collect(c, recursive, out);
+		return out;
+	}
+
+	private static void collect(Category c, boolean recursive, List<DataType> out) {
+		for (DataType t : c.getDataTypes()) {
+			if (t instanceof Composite || t instanceof TypeDef || t instanceof Enum) {
+				out.add(t);
+			}
+		}
+		if (recursive) {
+			for (Category sub : c.getCategories()) {
+				collect(sub, true, out);
+			}
+		}
+	}
+
+	public Map<String, Object> port(List<DataType> roots) {
+		List<String> top = new ArrayList<>();
+		for (DataType t : roots) {
+			top.add(map(t).getPathName());
+		}
+		// Fields last: embedded composites first, so sizes are known when a container is laid out.
+		fillAll();
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("source_pointer_size", srcPtr);
+		out.put("destination_pointer_size", dstPtr);
+		out.put("ported", top);
+		out.put("composites", report);
+		out.put("kept_existing", kept);
+		out.put("types_touched", ported.size());
+		return out;
+	}
+
+	/** Ports one type (and what it uses) and returns the destination type. */
+	public DataType portType(DataType t) {
+		DataType out = map(t);
+		fillAll();
+		return out;
+	}
+
+	/** Composites laid out so far: their sizes, moved fields and flags. */
+	public List<Map<String, Object>> composites() {
+		return report;
+	}
+
+	private void fillAll() {
+		// Filling can reach new types (pointees), so repeat until nothing is left.
+		boolean more = true;
+		while (more) {
+			more = false;
+			for (DataType s : new ArrayList<>(shells.keySet())) {
+				if (!filled.contains(s)) {
+					fill(s);
+					more = true;
+				}
+			}
+		}
+	}
+
+	/** The destination counterpart of a source type, creating shells for composites. */
+	private DataType map(DataType t) {
+		DataType done = ported.get(t);
+		if (done != null) {
+			return done;
+		}
+		DataType out;
+		if (t instanceof Pointer p) {
+			DataType target = p.getDataType();
+			int len = p.hasLanguageDependantLength() || p.getLength() == srcPtr ? -1 : p.getLength();
+			out = new PointerDataType(target == null ? null : map(target), len, dtm);
+		}
+		else if (t instanceof Array a) {
+			DataType e = map(a.getDataType());
+			out = new ArrayDataType(e, a.getNumElements(), e.getLength() > 0 ? e.getLength() : a.getElementLength(), dtm);
+		}
+		else if (t instanceof BitFieldDataType b) {
+			out = b; // handled by fill
+		}
+		else if (t instanceof BuiltInDataType) {
+			out = t.clone(dtm); // sizes follow the destination (long, pointer-sized ints)
+		}
+		else if (t instanceof Composite c) {
+			out = shell(c);
+		}
+		else {
+			DataType existing = existing(t);
+			if (existing != null && !overwrite) {
+				kept.add(existing.getPathName());
+				out = existing;
+			}
+			else if (t instanceof TypeDef td) {
+				DataType base = map(td.getDataType());
+				out = dtm.resolve(new TypedefDataType(td.getCategoryPath(), td.getName(), base, dtm),
+					DataTypeConflictHandler.REPLACE_HANDLER);
+			}
+			else if (t instanceof FunctionDefinition fd) {
+				FunctionDefinitionDataType f = new FunctionDefinitionDataType(fd.getCategoryPath(), fd.getName(), dtm);
+				f.setReturnType(map(fd.getReturnType()));
+				List<ParameterDefinition> params = new ArrayList<>();
+				for (ParameterDefinition pd : fd.getArguments()) {
+					params.add(new ParameterDefinitionImpl(pd.getName(), map(pd.getDataType()), pd.getComment()));
+				}
+				f.setArguments(params.toArray(ParameterDefinition[]::new));
+				f.setVarArgs(fd.hasVarArgs());
+				f.setNoReturn(fd.hasNoReturn());
+				// The calling convention is not ported: it is architecture specific.
+				out = dtm.resolve(f, DataTypeConflictHandler.REPLACE_HANDLER);
+			}
+			else {
+				out = dtm.resolve(t, overwrite ? DataTypeConflictHandler.REPLACE_HANDLER
+						: DataTypeConflictHandler.DEFAULT_HANDLER);
+			}
+		}
+		ported.put(t, out);
+		return out;
+	}
+
+	/**
+	 * The destination's version of a type: same path, or else the only type of that name in
+	 * any category (debug info puts types under a per-file category such as "/game_x86.pdb").
+	 */
+	private DataType existing(DataType t) {
+		DataType same = dtm.getDataType(t.getCategoryPath(), t.getName());
+		if (same != null) {
+			return same;
+		}
+		List<DataType> named = new ArrayList<>();
+		dtm.findDataTypes(t.getName(), named);
+		named.removeIf(d -> d instanceof BuiltInDataType || (d instanceof Composite) != (t instanceof Composite));
+		return named.size() == 1 ? named.get(0) : null;
+	}
+
+	/** An empty destination composite to fill later (or the existing one, kept). */
+	private DataType shell(Composite c) {
+		DataType existing = existing(c);
+		if (existing instanceof Composite e && !overwrite && !e.isNotYetDefined()) {
+			kept.add(existing.getPathName());
+			ported.put(c, existing);
+			return existing;
+		}
+		Composite target;
+		if (existing instanceof Composite e && (e instanceof Union) == (c instanceof Union)) {
+			target = e;
+			if (target instanceof Structure s) {
+				s.deleteAll();
+			}
+			else {
+				for (int i = target.getNumComponents() - 1; i >= 0; i--) {
+					target.delete(i);
+				}
+			}
+		}
+		else {
+			Composite fresh = c instanceof Union
+					? new UnionDataType(c.getCategoryPath(), c.getName(), dtm)
+					: new StructureDataType(c.getCategoryPath(), c.getName(), 0, dtm);
+			target = (Composite) dtm.resolve(fresh, DataTypeConflictHandler.REPLACE_HANDLER);
+		}
+		ported.put(c, target);
+		shells.put(c, target);
+		return target;
+	}
+
+	private void fill(DataType source) {
+		Composite target = shells.get(source);
+		if (target == null || !filled.add(source)) {
+			return;
+		}
+		Composite c = (Composite) source;
+		// Embedded (by-value) composites first.
+		for (DataTypeComponent comp : c.getDefinedComponents()) {
+			DataType inner = byValue(comp.getDataType());
+			if (inner != null) {
+				map(inner);
+				fill(inner);
+			}
+		}
+		boolean natural = c.isPackingEnabled() || isNaturalLayout(c);
+		List<String> flags = new ArrayList<>();
+		target.setDescription(c.getDescription());
+		target.setPackingEnabled(true);
+		for (DataTypeComponent comp : c.getDefinedComponents()) {
+			DataType t = comp.getDataType();
+			if (t instanceof Undefined && comp.getFieldName() == null) {
+				continue; // filler
+			}
+			if (t instanceof Undefined && t.getLength() == srcPtr && srcPtr != dstPtr) {
+				flags.add(name(comp) + " is a pointer-sized unknown (" + t.getName() + "); it may be a pointer");
+			}
+			try {
+				if (comp.isBitFieldComponent() && t instanceof BitFieldDataType b) {
+					target.addBitField(map(b.getBaseDataType()), b.getDeclaredBitSize(), comp.getFieldName(), comp.getComment());
+				}
+				else {
+					DataType m = map(t);
+					target.add(m, m.getLength() > 0 ? m.getLength() : comp.getLength(), comp.getFieldName(), comp.getComment());
+				}
+			}
+			catch (Exception e) {
+				flags.add(name(comp) + " could not be ported: " + e.getMessage());
+			}
+		}
+		if (!c.isPackingEnabled()) {
+			target.setPackingEnabled(false); // freeze the computed offsets, like the source
+		}
+		if (!natural) {
+			flags.add("the source layout is not its natural layout (packing pragma or explicit padding); check the offsets");
+		}
+		report.add(layout(c, target, flags));
+	}
+
+	/** The composite a field embeds by value (through arrays and typedefs), if any. */
+	private static DataType byValue(DataType t) {
+		while (true) {
+			if (t instanceof Array a) {
+				t = a.getDataType();
+			}
+			else if (t instanceof TypeDef td) {
+				t = td.getBaseDataType();
+			}
+			else {
+				return t instanceof Composite ? t : null;
+			}
+		}
+	}
+
+	/** Do the defined fields sit where natural alignment would put them on the source? */
+	private boolean isNaturalLayout(Composite c) {
+		if (c instanceof Union) {
+			return true;
+		}
+		StructureDataType probe = new StructureDataType("probe", 0, src.getDataTypeManager());
+		probe.setPackingEnabled(true);
+		List<DataTypeComponent> fields = new ArrayList<>();
+		for (DataTypeComponent comp : c.getDefinedComponents()) {
+			if (comp.getDataType() instanceof Undefined && comp.getFieldName() == null) {
+				continue;
+			}
+			if (comp.isBitFieldComponent()) {
+				return true; // bit-field packing rules vary; do not second-guess
+			}
+			fields.add(comp);
+			probe.add(comp.getDataType(), comp.getLength(), comp.getFieldName(), null);
+		}
+		for (int i = 0; i < fields.size(); i++) {
+			if (probe.getComponent(i).getOffset() != fields.get(i).getOffset()) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	private static Map<String, Object> layout(Composite s, Composite d, List<String> flags) {
+		Map<String, Object> m = new LinkedHashMap<>();
+		m.put("type", d.getPathName());
+		m.put("kind", d instanceof Union ? "union" : "struct");
+		m.put("size", s.getLength() + " -> " + d.getLength());
+		List<String> moved = new ArrayList<>();
+		Map<String, Integer> srcOffsets = new LinkedHashMap<>();
+		for (DataTypeComponent comp : s.getDefinedComponents()) {
+			if (comp.getFieldName() != null) {
+				srcOffsets.put(comp.getFieldName(), comp.getOffset());
+			}
+		}
+		for (DataTypeComponent comp : d.getDefinedComponents()) {
+			Integer was = comp.getFieldName() == null ? null : srcOffsets.get(comp.getFieldName());
+			if (was != null && was != comp.getOffset()) {
+				moved.add(comp.getFieldName() + " " + hex(was) + " -> " + hex(comp.getOffset()));
+			}
+		}
+		m.put("fields_moved", moved);
+		if (!flags.isEmpty()) {
+			m.put("check", flags);
+		}
+		return m;
+	}
+
+	private static String name(DataTypeComponent c) {
+		return c.getFieldName() != null ? c.getFieldName() : "field at " + hex(c.getOffset());
+	}
+
+	private static String hex(int v) {
+		return "0x" + Integer.toHexString(v);
+	}
+}

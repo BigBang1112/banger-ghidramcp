@@ -18,11 +18,15 @@ public final class Preflight {
 	public static Map<String, Object> check(Program src, Program dst) {
 		List<String> errors = new ArrayList<>();
 		List<String> warnings = new ArrayList<>();
-		if (!src.getLanguageID().equals(dst.getLanguageID())) {
-			errors.add("Different languages: " + src.getLanguageID() + " vs " + dst.getLanguageID() +
-				". Version tracking needs the same processor and variant.");
+		boolean crossArch = isCrossArchitecture(src, dst);
+		if (crossArch) {
+			warnings.add("Different architectures (" + src.getLanguageID() + " vs " + dst.getLanguageID() +
+				"): byte, instruction and mnemonic matching cannot work, so the pipeline uses its " +
+				"cross-architecture profile (names, vtable slots, strings, data, references). " +
+				"Calling conventions are not transferred, and data types need vt_port_types when " +
+				"pointer sizes differ.");
 		}
-		if (!src.getCompilerSpec().getCompilerSpecID().equals(dst.getCompilerSpec().getCompilerSpecID())) {
+		else if (!src.getCompilerSpec().getCompilerSpecID().equals(dst.getCompilerSpec().getCompilerSpecID())) {
 			warnings.add("Different compiler specs (" + src.getCompilerSpec().getCompilerSpecID() + " vs " +
 				dst.getCompilerSpec().getCompilerSpecID() + "); signatures may not transfer cleanly.");
 		}
@@ -52,6 +56,12 @@ public final class Preflight {
 		}
 		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("ok", errors.isEmpty());
+		out.put("cross_architecture", crossArch);
+		out.put("profile", crossArch ? "cross_arch" : "same_arch");
+		out.put("evidence", crossArch
+				? List.of("names", "vtable_slots", "string_references", "exact_data", "references", "implied", "bsim")
+				: List.of("names", "exact_bytes", "exact_instructions", "exact_mnemonics", "vtable_slots",
+					"string_references", "exact_data", "references", "implied", "bsim"));
 		out.put("errors", errors);
 		out.put("warnings", warnings);
 		out.put("source", summary(src, sc));
@@ -59,10 +69,19 @@ public final class Preflight {
 		return out;
 	}
 
+	/**
+	 * Different instruction sets (x86-64 vs x86, or different processors): code comparison is
+	 * meaningless, but names, strings, RTTI and data still match.
+	 */
+	public static boolean isCrossArchitecture(Program src, Program dst) {
+		return !src.getLanguageID().equals(dst.getLanguageID());
+	}
+
 	private static Map<String, Object> summary(Program p, Map<String, Object> cov) {
 		Map<String, Object> m = new LinkedHashMap<>();
 		m.put("program", p.getDomainFile().getPathname());
 		m.put("language", p.getLanguageID().getIdAsString());
+		m.put("pointer_size", p.getDefaultPointerSize());
 		m.put("verdict", cov.get("verdict"));
 		m.put("functions", cov.get("functions"));
 		m.put("named_ratio", cov.get("named_ratio"));

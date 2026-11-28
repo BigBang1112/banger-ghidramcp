@@ -103,7 +103,14 @@ public final class DiffReport {
 
 		Map<String, Object> summary = new LinkedHashMap<>();
 		summary.put("matched", pairs.size());
-		counts.forEach((k, v) -> summary.put(k.key(), v));
+		counts.forEach((k, v) -> {
+			// Each profile reports only the classes it can produce.
+			boolean crossKind = k == ChangeClassifier.Kind.CONSISTENT;
+			boolean codeKind = k != ChangeClassifier.Kind.CONSISTENT && k != ChangeClassifier.Kind.CHANGED;
+			if (cls.crossArchitecture() ? !codeKind : !crossKind) {
+				summary.put(k.key(), v);
+			}
+		});
 		summary.put("signature_changed", signatureChanged);
 		summary.put("renamed", renamed.size());
 		summary.put("only_in_source", removed.size());
@@ -113,6 +120,11 @@ public final class DiffReport {
 		out.put("session", s.getDomainFile().getPathname());
 		out.put("source", src.getDomainFile().getPathname());
 		out.put("destination", dst.getDomainFile().getPathname());
+		if (cls.crossArchitecture()) {
+			out.put("cross_architecture", true);
+			out.put("note", "Different architectures: code is not compared. Matched pairs are " +
+				"consistent (same calls and strings through the matches) or changed.");
+		}
 		out.put("summary", summary);
 		out.put("changed", cap(changed, opt.maxChanged()));
 		out.put("only_in_destination", cap(added, opt.maxListed()));
@@ -160,13 +172,23 @@ public final class DiffReport {
 		Map<String, Object> s = (Map<String, Object>) r.get("summary");
 		StringBuilder sb = new StringBuilder();
 		sb.append("# Patch diff: ").append(r.get("source")).append(" → ").append(r.get("destination")).append("\n\n");
-		sb.append("| Matched | Identical | Relocated only | Codegen only | Changed | Signature changed | Renamed | Only in old | Only in new |\n");
-		sb.append("|---|---|---|---|---|---|---|---|---|\n");
-		sb.append("| ").append(s.get("matched")).append(" | ").append(s.get("identical")).append(" | ")
-				.append(s.get("relocated_only")).append(" | ").append(s.get("codegen_only")).append(" | ")
-				.append(s.get("changed")).append(" | ").append(s.get("signature_changed")).append(" | ")
-				.append(s.get("renamed")).append(" | ").append(s.get("only_in_source")).append(" | ")
-				.append(s.get("only_in_destination")).append(" |\n\n");
+		if (Boolean.TRUE.equals(r.get("cross_architecture"))) {
+			sb.append(r.get("note")).append("\n\n");
+			sb.append("| Matched | Consistent | Changed | Renamed | Only in source | Only in destination |\n");
+			sb.append("|---|---|---|---|---|---|\n");
+			sb.append("| ").append(s.get("matched")).append(" | ").append(s.get("consistent")).append(" | ")
+					.append(s.get("changed")).append(" | ").append(s.get("renamed")).append(" | ")
+					.append(s.get("only_in_source")).append(" | ").append(s.get("only_in_destination")).append(" |\n\n");
+		}
+		else {
+			sb.append("| Matched | Identical | Relocated only | Codegen only | Changed | Signature changed | Renamed | Only in old | Only in new |\n");
+			sb.append("|---|---|---|---|---|---|---|---|---|\n");
+			sb.append("| ").append(s.get("matched")).append(" | ").append(s.get("identical")).append(" | ")
+					.append(s.get("relocated_only")).append(" | ").append(s.get("codegen_only")).append(" | ")
+					.append(s.get("changed")).append(" | ").append(s.get("signature_changed")).append(" | ")
+					.append(s.get("renamed")).append(" | ").append(s.get("only_in_source")).append(" | ")
+					.append(s.get("only_in_destination")).append(" |\n\n");
+		}
 
 		List<Map<String, Object>> changed = (List<Map<String, Object>>) r.get("changed");
 		if (!changed.isEmpty()) {

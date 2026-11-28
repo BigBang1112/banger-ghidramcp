@@ -25,6 +25,12 @@ struct Packet {
 
 enum class Color { Red = 1, Green = 2, Blue = 4 };
 
+// Pointer first: 16 bytes with value at offset 8 on 64-bit, 8 bytes with value at 4 on 32-bit.
+struct Node {
+	Node *next;
+	int value;
+};
+
 int g_counter = 0;
 const char *g_banner = "BangerGhidraMCP fixture banner";
 
@@ -136,6 +142,18 @@ NOINLINE Color pick_color(int n) {
 	}
 }
 
+NOINLINE int sum_nodes(const Node *n) {
+	if (n == nullptr) {
+		std::puts("sum_nodes: empty list");
+		return 0;
+	}
+	int sum = 0;
+	for (; n != nullptr; n = n->next) {
+		sum += n->value;
+	}
+	return sum;
+}
+
 } // namespace fixture
 
 int main(int argc, char **argv) {
@@ -158,7 +176,9 @@ int main(int argc, char **argv) {
 		total += s->area();
 		delete s;
 	}
-	std::printf("%d %f %d %d\n", scale(argc), scale(total), apply_twice(argc),
-		(int) pick_color(argc));
+	Node tail{nullptr, argc};
+	Node head{&tail, 2};
+	std::printf("%d %f %d %d %d\n", scale(argc), scale(total), apply_twice(argc),
+		(int) pick_color(argc), sum_nodes(argc > 5 ? nullptr : &head));
 	return 0;
 }

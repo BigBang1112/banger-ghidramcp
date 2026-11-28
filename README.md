@@ -6,7 +6,7 @@ An MCP server that runs **inside Ghidra**, so AI assistants such as Claude Code 
 - Speaks both MCP protocol generations (2025-11-25 and earlier, and the stateless 2026-07-28 revision) on one URL.
 - Listens on `127.0.0.1` only and rejects browser origins and foreign `Host` headers.
 
-> Status: milestones M0–M6 done (read tools, edits, UI context, manual and automatic version tracking, patch-diff and quality reports, CI). Not yet released. See [PLAN.md](PLAN.md) for the roadmap.
+> Status: milestones M0–M7 done (read tools, edits, UI context, manual and automatic version tracking, patch-diff and quality reports, CI, version tracking between 64-bit and 32-bit builds). Not yet released. See [PLAN.md](PLAN.md) for the roadmap.
 
 ## Requirements
 
@@ -118,21 +118,23 @@ Version tracking matches an older, annotated build (the *source*) against a newe
 
 | Tool | Purpose |
 |---|---|
-| `vt_preflight` | Same language? Both analyzed? Destination writable? How well is each side symbolized? |
+| `vt_preflight` | Both analyzed? Destination writable? How well is each side symbolized? Different architectures (picks the cross-arch profile)? |
 | `vt_run_pipeline` | One call. Creates the session if you pass `source` and `destination`, then runs the steps below. |
 | `vt_diff_report` | Patch diff as Markdown or JSON (details below) |
 | `vt_quality_report` | How trustworthy is non-name evidence here? Replays exact bytes, instructions, mnemonics and data blind, and scores them against the names by size; also audits a session's accepted matches against the names |
+| `vt_port_types` | Copies structs, unions, typedefs and enums to the destination, re-laid out for its pointer size (see below) |
 | `vt_unmatched` | Functions with no accepted match, each with ranked candidates and reasons (correlator proposals, call-graph position, similar names, size) |
 
 The steps `vt_run_pipeline` runs, in order:
 1. Exact mangled names.
 2. Normalized symbol names, ignoring per-build lambda and anonymous-namespace hashes and scope or clone ordinals.
 3. Exact bytes, instructions and mnemonics.
-4. Exact data.
-5. References.
-6. Implied matches.
-7. BSim similarity proposals. These are never auto-accepted; they show up as reasons in `vt_unmatched` and count as evidence in conflict resolution.
-8. Conflict resolution.
+4. Vtable slots (vtables paired by RTTI class name, slot *i* to slot *i*) and functions referencing the same rare strings.
+5. Exact data.
+6. References.
+7. Implied matches.
+8. BSim similarity proposals. These are never auto-accepted; they show up as reasons in `vt_unmatched` and count as evidence in conflict resolution.
+9. Conflict resolution.
 
 Byte and reference matches are only accepted when the names don't contradict them, or when the pair clearly looks like a rename. Everything else is left for you to review.
 
@@ -144,7 +146,9 @@ Byte and reference matches are only accepted when the names don't contradict the
 
 It also lists functions that exist in only one build, and renamed functions.
 
-The two custom correlators (*BangerMCP: Exact Mangled Name Match* and *BangerMCP: Normalized Symbol Name Match*) also show up in Ghidra's own Version Tracking tool. The normalization rules are in [normalization-rules.json](src/main/resources/banger/mcp/vt/normalization-rules.json).
+The four custom correlators (*BangerMCP: Exact Mangled Name Match*, *Normalized Symbol Name Match*, *VTable Slot Match* and *String Reference Match*) also show up in Ghidra's own Version Tracking tool. The normalization rules are in [normalization-rules.json](src/main/resources/banger/mcp/vt/normalization-rules.json).
+
+**Between 64-bit and 32-bit builds** (for example x86-64 and x86 builds of one game): `vt_run_pipeline` notices the different languages and skips the byte, instruction and mnemonic steps. MSVC mangled names are compared without `__ptr64` and calling conventions, so overloads still pair up. The vtable and string steps don't use function names, so they also help with stripped builds that keep RTTI. `vt_diff_report` calls a pair **consistent** (same calls and strings through the matches) or **changed** instead of comparing code. `vt_apply_markup` keeps the destination's calling conventions and ports the types that signatures and data use. `vt_port_types` does the same for any type: `struct { void *p; int n; }` is 16 bytes on x86-64 and 8 on x86, with `n` at offset 8 and 4 respectively. It reports every field that moved and flags pointer-sized unknown fields (`undefined8`).
 
 **Manual:** `vt_run_correlator` with "Exact Symbol Name Match", then "Exact Function Bytes Match". Review with `vt_matches`, then use `vt_set_status` and `vt_apply_markup`.
 
@@ -161,8 +165,8 @@ gradlew test
 ```
 
 The integration tests start a real headless Ghidra in the test JVM and analyze two versions of a small C++ program ([fixture.cpp](test-fixtures/symbols/fixture.cpp)); v2 changes, adds and renames functions. There are two flavors, and each test class skips when its flavor isn't built:
-- **MSVC PE + PDB:** `test-fixtures\symbols\build-msvc.bat` (needs Visual Studio with C++ tools, found automatically with vswhere). Used by all integration tests.
-- **ELF + DWARF:** `sh test-fixtures/symbols/build-dwarf.sh` (uses g++, clang++ or `zig c++`). Used by the DWARF read tests and the version tracking pipeline tests.
+- **MSVC PE + PDB:** `test-fixtures\symbols\build-msvc.bat` (needs Visual Studio with C++ tools, found automatically with vswhere). Builds v1 and v2 for x64, plus v1 for 32-bit x86 for the cross-architecture tests. Used by all integration tests.
+- **ELF + DWARF:** `sh test-fixtures/symbols/build-dwarf.sh` (uses g++, clang++ or `zig c++`). Also builds an i386 v1 when it can (zig, or g++ with g++-multilib). Used by the DWARF read tests, the version tracking pipeline tests and the cross-architecture tests.
 
 `gradlew test -Pdump` also writes tool output to `build/it-ghidra/tool-dump.txt` and `vt-dump.txt`.
 

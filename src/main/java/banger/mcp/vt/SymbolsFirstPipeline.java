@@ -23,6 +23,7 @@ import ghidra.feature.vt.api.main.VTAssociationType;
 import ghidra.feature.vt.api.main.VTMatch;
 import ghidra.feature.vt.api.main.VTMatchSet;
 import ghidra.feature.vt.api.main.VTProgramCorrelatorFactory;
+import ghidra.feature.vt.api.util.VTOptions;
 import ghidra.feature.vt.gui.plugin.AddressCorrelatorManager;
 import ghidra.feature.vt.gui.util.ImpliedMatchUtils;
 import ghidra.program.model.address.Address;
@@ -40,9 +41,27 @@ import ghidra.util.task.TaskMonitor;
  */
 public final class SymbolsFirstPipeline {
 
+	/** Which evidence applies: same instruction set, or across architectures (x86-64 / x86). */
+	public enum Profile {
+		AUTO, SAME_ARCH, CROSS_ARCH;
+
+		public String key() {
+			return name().toLowerCase();
+		}
+
+		public static Profile parse(String s) {
+			try {
+				return valueOf(s.toUpperCase());
+			}
+			catch (IllegalArgumentException e) {
+				throw new ToolException("profile must be auto, same_arch or cross_arch.");
+			}
+		}
+	}
+
 	public record Options(boolean includeData, double minReferenceSimilarity, int minImpliedVotes,
-			boolean autoAccept, boolean bsim) {
-		public static final Options DEFAULTS = new Options(true, 0.8, 2, true, true);
+			boolean autoAccept, boolean bsim, Profile profile) {
+		public static final Options DEFAULTS = new Options(true, 0.8, 2, true, true, Profile.AUTO);
 	}
 
 	private final VTSessionDB s;
@@ -66,21 +85,37 @@ public final class SymbolsFirstPipeline {
 		if (!(Boolean) pre.get("ok")) {
 			throw new ToolException("Preflight failed: " + pre.get("errors"));
 		}
+		Profile profile = opt.profile() != Profile.AUTO ? opt.profile()
+				: Preflight.isCrossArchitecture(src, dst) ? Profile.CROSS_ARCH : Profile.SAME_ARCH;
+		boolean cross = profile == Profile.CROSS_ARCH;
 		monitor.setMessage("Indexing names");
 		srcNames = new VtOps.NameIndex(src, monitor);
 		dstNames = new VtOps.NameIndex(dst, monitor);
 
 		// 1-2: names. Mangled names are exact signatures; normalized names cover the rest.
-		step("mangled_names", new BangerMangledNameProgramCorrelatorFactory(), (m, a) -> true, monitor);
+		// Across architectures, MSVC names are compared without __ptr64 and calling conventions.
+		BangerMangledNameProgramCorrelatorFactory mangled = new BangerMangledNameProgramCorrelatorFactory();
+		VTOptions mangledOpts = mangled.createDefaultOptions();
+		mangledOpts.setBoolean(BangerMangledNameProgramCorrelatorFactory.CROSS_ARCH, cross);
+		step("mangled_names", mangled, mangledOpts, (m, a) -> true, monitor);
 		step("normalized_names", new BangerNormalizedSymbolProgramCorrelatorFactory(),
 			(m, a) -> m.getConfidenceScore().getScore() >= 10.0, monitor);
 
-		// 3: identical code. A different name is accepted only if it looks like a rename.
 		BiPredicate<VTMatch, VTAssociation> compatible = (m, a) -> compatible(a);
-		step("exact_bytes", new ExactMatchBytesProgramCorrelatorFactory(), compatible, monitor);
-		step("exact_instructions", new ExactMatchInstructionsProgramCorrelatorFactory(), compatible, monitor);
-		// Mnemonic-only equality is weaker: require agreeing names.
-		step("exact_mnemonics", new ExactMatchMnemonicsProgramCorrelatorFactory(), (m, a) -> agree(a), monitor);
+		if (!cross) {
+			// 3: identical code. A different name is accepted only if it looks like a rename.
+			step("exact_bytes", new ExactMatchBytesProgramCorrelatorFactory(), compatible, monitor);
+			step("exact_instructions", new ExactMatchInstructionsProgramCorrelatorFactory(), compatible, monitor);
+			// Mnemonic-only equality is weaker: require agreeing names.
+			step("exact_mnemonics", new ExactMatchMnemonicsProgramCorrelatorFactory(), (m, a) -> agree(a), monitor);
+		}
+
+		// 4: code-independent structure: vtable slots, then functions anchored by rare strings.
+		step("vtable_slots", new BangerVTableSlotProgramCorrelatorFactory(), compatible, monitor);
+		step("string_references", new BangerStringReferenceProgramCorrelatorFactory(),
+			(m, a) -> m.getConfidenceScore().getScore() >= BangerStringReferenceProgramCorrelatorFactory.ANCHORED_CONFIDENCE &&
+				compatible(a),
+			monitor);
 
 		// 5: data with identical bytes.
 		if (opt.includeData()) {
@@ -104,6 +139,7 @@ public final class SymbolsFirstPipeline {
 
 		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("session", s.getDomainFile().getPathname());
+		out.put("profile", profile.key());
 		out.put("preflight_warnings", pre.get("warnings"));
 		out.put("steps", steps);
 		out.put("accepted_functions", count(VTAssociationType.FUNCTION));
@@ -118,12 +154,17 @@ public final class SymbolsFirstPipeline {
 
 	private void step(String name, VTProgramCorrelatorFactory f, BiPredicate<VTMatch, VTAssociation> accept,
 			TaskMonitor monitor) throws CancelledException {
+		step(name, f, null, accept, monitor);
+	}
+
+	private void step(String name, VTProgramCorrelatorFactory f, VTOptions opts,
+			BiPredicate<VTMatch, VTAssociation> accept, TaskMonitor monitor) throws CancelledException {
 		monitor.checkCancelled();
 		monitor.setMessage("Step " + name + ": " + f.getName());
 		long t = System.currentTimeMillis();
 		int[] counts = new int[2];
 		Writes.run(s, "pipeline " + name, () -> {
-			VTMatchSet ms = VtOps.correlate(s, f, null, true, monitor);
+			VTMatchSet ms = VtOps.correlate(s, f, opts, true, monitor);
 			counts[0] = ms.getMatchCount();
 			if (opt.autoAccept()) {
 				List<VTMatch> matches = new ArrayList<>(ms.getMatches());

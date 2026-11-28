@@ -103,7 +103,7 @@ tasks.named('buildExtension', Zip) {
 	exclude '**/*-thin.jar'
 	// Repository files that are not part of the installed extension. Patterns are matched against
 	// source paths (relative to the project directory), not paths inside the zip.
-	exclude 'PLAN.md', 'gradle.properties', 'gradle/**', '.gitignore', '.git/**', '.github/**', 'ci/**',
+	exclude 'PLAN*.md', 'gradle.properties', 'gradle/**', '.gitignore', '.git/**', '.github/**', 'ci/**',
 		'test-fixtures/**'
 	from(shadowExtensionJar) {
 		into "${project.name}/lib"

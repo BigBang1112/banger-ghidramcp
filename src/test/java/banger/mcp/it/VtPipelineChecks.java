@@ -66,6 +66,8 @@ abstract class VtPipelineChecks {
 		String list = obj("vt_list_correlators", Map.of()).toString();
 		assertTrue(list.contains("BangerMCP: Exact Mangled Name Match"), list);
 		assertTrue(list.contains("BangerMCP: Normalized Symbol Name Match"), list);
+		assertTrue(list.contains("BangerMCP: VTable Slot Match"), list);
+		assertTrue(list.contains("BangerMCP: String Reference Match"), list);
 	}
 
 	@Test
@@ -190,6 +192,42 @@ abstract class VtPipelineChecks {
 		String manual = fn(a, "main") + "->" + fn(b, "fixture::validate_packet");
 		obj("vt_set_status", Map.of("session", sessionName(), "action", "accept", "matches", List.of(manual)));
 		assertTrue(obj("vt_matches", Map.of("session", sessionName(), "correlator", "Manual")).get("total").getAsInt() >= 1);
+	}
+
+	/** The code-independent correlators, alone on a fresh session: never wrong, and they find something. */
+	@Test
+	@Order(7)
+	void vtableAndStringCorrelatorsArePrecise() {
+		Program a = session().context.programs().resolve(v1());
+		Program b = session().context.programs().resolve(v2());
+		Map<String, String> truth = truth(a, b);
+		Map<String, String> inverse = new HashMap<>();
+		truth.forEach((k, v) -> inverse.put(v, k));
+		String name = prefix() + "_structural";
+		obj("vt_create_session", Map.of("source", v1(), "destination", v2(), "name", name));
+		for (String correlator : List.of("VTable Slot Match", "String Reference Match")) {
+			JsonObject job = obj("vt_run_correlator", Map.of("session", name, "correlator", correlator, "wait_seconds", 60));
+			assertEquals("done", job.get("state").getAsString(), job.toString());
+			JsonArray rows = obj("vt_matches", Map.of("session", name, "correlator", correlator, "type", "function",
+				"limit", 1000)).getAsJsonArray("matches");
+			int correct = 0;
+			List<String> wrong = new ArrayList<>();
+			for (JsonElement e : rows) {
+				String[] m = e.getAsJsonObject().get("match").getAsString().split("->");
+				if (m[1].equals(truth.get(m[0]))) {
+					correct++;
+				}
+				else if (truth.containsKey(m[0]) || inverse.containsKey(m[1])) {
+					wrong.add(e.toString());
+				}
+			}
+			System.out.println(prefix() + " " + correlator + ": " + rows.size() + " matches, " + correct + " confirmed");
+			assertTrue(wrong.isEmpty(), correlator + " wrong: " + wrong);
+			assertTrue(correct > 0, correlator + " found nothing: " + rows);
+		}
+		String vt = obj("vt_matches", Map.of("session", name, "correlator", "VTable Slot Match", "type", "function",
+			"limit", 1000)).toString();
+		assertTrue(vt.contains("fixture::Circle::area") && vt.contains("fixture::Rectangle::kind"), vt);
 	}
 
 	private String renameMatch() {

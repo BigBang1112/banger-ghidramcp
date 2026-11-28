@@ -55,8 +55,12 @@ jobs:
           echo "${{ matrix.ghidra_sha256 }}  $zip" | sha256sum -c -
           mkdir -p ghidra && unzip -q "$zip" -d ghidra && rm "$zip"
 
+      # g++-multilib: the 32-bit i386 fixture for the cross-architecture tests.
       - name: Build DWARF fixtures (g++)
-        run: sh test-fixtures/symbols/build-dwarf.sh
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq g++-multilib
+          sh test-fixtures/symbols/build-dwarf.sh
+          test -f test-fixtures/symbols/fixture_dwarf_x86
 
       - name: Test and package
         run: bash ./gradlew --no-daemon test buildExtension

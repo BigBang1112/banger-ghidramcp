@@ -24,7 +24,9 @@ import banger.mcp.server.ToolDef;
 import banger.mcp.server.ToolException;
 import banger.mcp.server.ToolRegistry;
 import banger.mcp.server.ToolResult;
+import banger.mcp.vt.CrossArchMarkup;
 import banger.mcp.vt.LineDiff;
+import banger.mcp.vt.Preflight;
 import banger.mcp.vt.VtSessions;
 import ghidra.feature.vt.api.db.VTSessionDB;
 import ghidra.feature.vt.api.main.VTAssociation;
@@ -49,6 +51,7 @@ import ghidra.feature.vt.api.markuptype.RepeatableCommentMarkupType;
 import ghidra.feature.vt.api.markuptype.VTMarkupType;
 import ghidra.feature.vt.api.util.VTOptions;
 import ghidra.feature.vt.gui.util.VTOptionDefines;
+import ghidra.feature.vt.gui.util.VTMatchApplyChoices;
 import ghidra.framework.options.ToolOptions;
 import ghidra.framework.model.DomainFile;
 import ghidra.framework.options.OptionType;
@@ -819,13 +822,22 @@ public final class VtTools {
 	 * Ghidra's markup apply ignores the action argument and reads everything from options
 	 * ("now everything is options-based", MarkupItemImpl). Empty options mean defaults such as
 	 * "add as primary" for function names, so the action is converted into options here.
-	 * Note: convertOptionsToForceApplyOfMarkupItem mutates its argument (and returns a copy of
-	 * the previous state), which is the behaviour relied on.
+	 * Ghidra is inconsistent about how: the function name and label types mutate their
+	 * argument (and return a copy of the previous state), all other types return a modified
+	 * copy. Both are handled.
+	 * <p>
+	 * Calling conventions are only copied between programs of the same language: x86-64
+	 * {@code __fastcall} means nothing on x86, so across architectures the destination keeps
+	 * its own.
 	 */
-	private static ToolOptions applyOptions(VTMarkupType t, VTMarkupItemApplyActionType act, boolean sourceNamespace) {
+	static ToolOptions applyOptions(VTMarkupType t, VTMarkupItemApplyActionType act, boolean sourceNamespace) {
 		ToolOptions opts = new ToolOptions("BangerMCP VT apply");
-		t.convertOptionsToForceApplyOfMarkupItem(act, opts);
+		ghidra.framework.options.Options returned = t.convertOptionsToForceApplyOfMarkupItem(act, opts);
+		if (opts.getOptionNames().isEmpty() && returned instanceof ToolOptions copy) {
+			opts = copy; // the type changed a copy, not its argument
+		}
 		opts.setBoolean(VTOptionDefines.USE_NAMESPACE_FUNCTIONS, sourceNamespace);
+		opts.setEnum(VTOptionDefines.CALLING_CONVENTION, VTMatchApplyChoices.CallingConventionChoices.SAME_LANGUAGE);
 		return opts;
 	}
 
@@ -838,6 +850,9 @@ public final class VtTools {
 		Map<String, Integer> applied = new LinkedHashMap<>();
 		List<Map<String, Object>> problems = new ArrayList<>();
 		int[] counts = { 0, 0, 0 }; // accepted now, skipped items, matches touched
+		// Across architectures, signatures and data types go through the type porter.
+		CrossArchMarkup cross = Preflight.isCrossArchitecture(s.getSourceProgram(), s.getDestinationProgram())
+				? new CrossArchMarkup(s.getSourceProgram(), s.getDestinationProgram()) : null;
 		Writes.run(s, "apply markup to " + sel.size() + " matches", () -> {
 			for (VTAssociation a : sel) {
 				VTAssociationStatus st = a.getStatus();
@@ -875,6 +890,21 @@ public final class VtTools {
 						counts[1]++;
 						continue;
 					}
+					if (cross != null && (t == FunctionSignatureMarkupType.INSTANCE || t == DataTypeMarkupType.INSTANCE)) {
+						try {
+							if (t == FunctionSignatureMarkupType.INSTANCE) {
+								cross.signature(a);
+							}
+							else {
+								cross.dataType(a);
+							}
+							applied.merge(kindName(t), 1, Integer::sum);
+						}
+						catch (Exception e) {
+							problems.add(Map.of("match", id(a), "kind", kindName(t), "reason", String.valueOf(e.getMessage())));
+						}
+						continue;
+					}
 					try {
 						item.apply(act, applyOptions(t, act, sourceNamespace));
 						if (item.getStatus().isUnappliable()) { // ADDED or REPLACED
@@ -896,6 +926,10 @@ public final class VtTools {
 		out.put("newly_accepted", counts[0]);
 		out.put("applied", applied);
 		out.put("skipped_items", counts[1]);
+		if (cross != null) {
+			out.put("cross_architecture", true);
+			out.put("types_ported", cross.porter().composites());
+		}
 		out.put("problems", problems.size() > 50 ? problems.subList(0, 50) : problems);
 		out.put("next", "Save with vt_save_session to keep the destination changes.");
 		return ToolResult.json(out);

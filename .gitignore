@@ -14,3 +14,4 @@ test-fixtures/**/*.obj
 test-fixtures/**/*.ilk
 test-fixtures/**/fixture_dwarf
 test-fixtures/**/fixture_dwarf_v2
+test-fixtures/**/fixture_dwarf_x86
