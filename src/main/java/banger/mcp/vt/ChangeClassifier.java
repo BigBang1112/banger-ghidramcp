@@ -184,13 +184,18 @@ public final class ChangeClassifier {
 		Map<Address, Function> dstCallees = new HashMap<>();
 		for (Function c : df.getCalledFunctions(monitor)) {
 			Function r = resolve(c);
-			dstCallees.put(r.getEntryPoint(), r);
+			if (!isCodegenHelper(r)) {
+				dstCallees.put(r.getEntryPoint(), r);
+			}
 		}
 		Set<String> removed = new TreeSet<>();
 		List<Function> unmappedSrc = new ArrayList<>();
 		Set<Address> mappedDst = new java.util.HashSet<>();
 		for (Function c : sf.getCalledFunctions(monitor)) {
 			Function r = resolve(c);
+			if (isCodegenHelper(r)) {
+				continue;
+			}
 			Address mapped = r.isExternal() ? externalCounterpart(r) : accepted.get(r.getEntryPoint());
 			if (mapped == null && c != r) {
 				mapped = accepted.get(c.getEntryPoint()); // thunk matched directly
@@ -237,10 +242,21 @@ public final class ChangeClassifier {
 		}
 	}
 
-	private static final Pattern DECORATION = Pattern.compile("^_+|@\\d+$");
+	/**
+	 * Name key for callees without a match: ignores x86 C decoration (_name, _name@8) and the
+	 * local stack-protector wrapper that 32-bit PIC code calls instead of __stack_chk_fail.
+	 */
+	private static final Pattern DECORATION = Pattern.compile("^_+|@\\d+$|(?<=stack_chk_fail)_local$");
+
+	/** Calls that only exist because of the instruction set, e.g. i386 PIC base-register thunks. */
+	private static final Pattern CODEGEN_HELPER = Pattern.compile("^__(?:x86|i686)\\.get_pc_thunk\\.[a-z]+$");
 
 	private static String calleeKey(Function f) {
 		return DECORATION.matcher(f.getName()).replaceAll("");
+	}
+
+	private static boolean isCodegenHelper(Function f) {
+		return CODEGEN_HELPER.matcher(f.getName()).matches();
 	}
 
 	private static Function resolve(Function f) {

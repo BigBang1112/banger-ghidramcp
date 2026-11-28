@@ -39,6 +39,8 @@ jobs:
         with:
           distribution: temurin
           java-version: ${{ matrix.java }}
+          # Cache Gradle dependencies: fewer downloads, so fewer Maven Central rate limits (HTTP 429).
+          cache: gradle
 
       - name: Cache Ghidra
         id: ghidra-cache
@@ -106,6 +108,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
+          # Cache Gradle dependencies: fewer downloads, so fewer Maven Central rate limits (HTTP 429).
+          cache: gradle
 
       - name: Cache Ghidra
         id: ghidra-cache

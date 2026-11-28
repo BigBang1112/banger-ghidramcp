@@ -190,9 +190,9 @@ public final class CoreTools {
 		return ToolResult.json(out);
 	}
 
-	/** Memory blocks that hold only linker-generated call stubs (ELF PLT, Mach-O stubs, ...). */
+	/** Memory blocks that hold only linker-generated call stubs (ELF PLT, Mach-O stubs, ...) or import placeholders (the EXTERNAL block Ghidra creates for ELF imports). */
 	private static final java.util.Set<String> STUB_BLOCKS = java.util.Set.of(".plt", ".plt.got", ".plt.sec",
-		".iplt", ".plt.bnd", "__stubs", "__stub_helper", "__auth_stubs", ".MIPS.stubs", ".glink");
+		".iplt", ".plt.bnd", "__stubs", "__stub_helper", "__auth_stubs", ".MIPS.stubs", ".glink", "EXTERNAL");
 
 	static boolean isLinkerStub(Program p, Function f) {
 		MemoryBlock b = p.getMemory().getBlock(f.getEntryPoint());
@@ -227,11 +227,19 @@ public final class CoreTools {
 				continue;
 			}
 			total++;
+			// A thunk's name is derived from its target (source "default"), so the target's
+			// name is what counts; imports are named by the import table.
+			SourceType source = f.getSymbol().getSource();
 			if (f.isThunk()) {
 				thunks++;
+				Function target = f.getThunkedFunction(true);
+				if (target != null) {
+					source = target.isExternal() && target.getSymbol().getSource() == SourceType.DEFAULT
+							? SourceType.IMPORTED : target.getSymbol().getSource();
+				}
 			}
-			bySource.merge(f.getSymbol().getSource(), 1, Integer::sum);
-			if (f.getSymbol().getSource() == SourceType.DEFAULT && unnamed.size() < 10) {
+			bySource.merge(source, 1, Integer::sum);
+			if (source == SourceType.DEFAULT && unnamed.size() < 10) {
 				Map<String, Object> u = Fmt.funcRef(f);
 				MemoryBlock b = p.getMemory().getBlock(f.getEntryPoint());
 				u.put("block", b == null ? null : b.getName());

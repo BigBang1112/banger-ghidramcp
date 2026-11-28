@@ -6,8 +6,6 @@ An MCP server that runs **inside Ghidra**, so AI assistants such as Claude Code 
 - Speaks both MCP protocol generations (2025-11-25 and earlier, and the stateless 2026-07-28 revision) on one URL.
 - Listens on `127.0.0.1` only and rejects browser origins and foreign `Host` headers.
 
-> Status: milestones M0–M7 done (read tools, edits, UI context, manual and automatic version tracking, patch-diff and quality reports, CI, version tracking between 64-bit and 32-bit builds). Not yet released. See [PLAN.md](PLAN.md) for the roadmap.
-
 ## Requirements
 
 - Ghidra **12.2** (JDK 25) or **12.1.x** (JDK 21)
