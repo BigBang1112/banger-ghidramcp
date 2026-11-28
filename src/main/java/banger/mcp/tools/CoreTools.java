@@ -190,6 +190,15 @@ public final class CoreTools {
 		return ToolResult.json(out);
 	}
 
+	/** Memory blocks that hold only linker-generated call stubs (ELF PLT, Mach-O stubs, ...). */
+	private static final java.util.Set<String> STUB_BLOCKS = java.util.Set.of(".plt", ".plt.got", ".plt.sec",
+		".iplt", ".plt.bnd", "__stubs", "__stub_helper", "__auth_stubs", ".MIPS.stubs", ".glink");
+
+	static boolean isLinkerStub(Program p, Function f) {
+		MemoryBlock b = p.getMemory().getBlock(f.getEntryPoint());
+		return b != null && STUB_BLOCKS.contains(b.getName());
+	}
+
 	/** Debug-info flags recorded by Ghidra's PDB and DWARF analyzers. */
 	static Map<String, Object> debugInfo(Program p) {
 		Options info = p.getOptions(Program.PROGRAM_INFO);
@@ -208,13 +217,26 @@ public final class CoreTools {
 	public static Map<String, Object> coverage(Program p) {
 		SourceFileManager sfm = p.getSourceFileManager();
 		Map<SourceType, Integer> bySource = new EnumMap<>(SourceType.class);
-		int total = 0, thunks = 0, withSignature = 0, withLines = 0;
+		int total = 0, thunks = 0, withSignature = 0, withLines = 0, stubs = 0;
+		List<Map<String, Object>> unnamed = new ArrayList<>();
 		for (Function f : p.getFunctionManager().getFunctions(true)) {
+			// Linker stubs (e.g. lazy-binding PLT entries) never have names to recover; they
+			// would make a fully symbolized ELF look half named.
+			if (isLinkerStub(p, f)) {
+				stubs++;
+				continue;
+			}
 			total++;
 			if (f.isThunk()) {
 				thunks++;
 			}
 			bySource.merge(f.getSymbol().getSource(), 1, Integer::sum);
+			if (f.getSymbol().getSource() == SourceType.DEFAULT && unnamed.size() < 10) {
+				Map<String, Object> u = Fmt.funcRef(f);
+				MemoryBlock b = p.getMemory().getBlock(f.getEntryPoint());
+				u.put("block", b == null ? null : b.getName());
+				unnamed.add(u);
+			}
 			if (f.getSignatureSource() != SourceType.DEFAULT) {
 				withSignature++;
 			}
@@ -262,6 +284,8 @@ public final class CoreTools {
 		out.put("names_from_debug_or_exports", fromDebugOrExports);
 		out.put("names_by_source", sources);
 		out.put("thunks", thunks);
+		out.put("linker_stubs_excluded", stubs);
+		out.put("default_named_examples", unnamed);
 		out.put("with_signature", withSignature);
 		out.put("with_source_lines", withLines);
 		out.putAll(debug);

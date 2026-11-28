@@ -32,7 +32,9 @@ class DwarfReadIT {
 		JsonObject info = obj("program_info", Map.of());
 		assertTrue(info.get("dwarf_loaded").getAsBoolean(), info.toString());
 		assertEquals("Executable and Linking Format (ELF)", info.get("format").getAsString());
-		assertEquals("symbolized", obj("symbol_coverage", Map.of()).get("verdict").getAsString());
+		// The message shows default-named examples if a toolchain adds unnamed functions.
+		JsonObject cov = obj("symbol_coverage", Map.of());
+		assertEquals("symbolized", cov.get("verdict").getAsString(), cov.toString());
 	}
 
 	@Test
