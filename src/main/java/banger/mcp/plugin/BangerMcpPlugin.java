@@ -37,7 +37,8 @@ import ghidra.util.Swing;
 		"the programs in this project. Built for binaries with symbols and for version tracking."
 )
 //@formatter:on
-public class BangerMcpPlugin extends ProgramPlugin implements ApplicationLevelPlugin, OptionsChangeListener {
+public class BangerMcpPlugin extends ProgramPlugin
+		implements ApplicationLevelPlugin, OptionsChangeListener {
 
 	static final String OPTIONS = "BangerMCP";
 	static final String O_PORT = "Port";
@@ -119,7 +120,8 @@ public class BangerMcpPlugin extends ProgramPlugin implements ApplicationLevelPl
 		HelpLocation help = new HelpLocation("BangerMCP", "Options");
 		Settings s = McpServerManager.get().settings();
 		options.registerOption(O_PORT, Settings.DEFAULTS.port(), help,
-			"TCP port on 127.0.0.1. The " + Settings.PORT_ENV + " environment variable overrides it.");
+			"TCP port on 127.0.0.1. The " + Settings.PORT_ENV +
+				" environment variable overrides it.");
 		options.registerOption(O_AUTOSTART, Settings.DEFAULTS.autoStart(), help,
 			"Start the server when Ghidra opens a tool with this plugin.");
 		options.registerOption(O_WRITES, Settings.DEFAULTS.allowWrites(), help,
@@ -167,7 +169,8 @@ public class BangerMcpPlugin extends ProgramPlugin implements ApplicationLevelPl
 		new ActionBuilder("BangerMCP Copy Client JSON", getName())
 				.menuPath("Tools", MENU, "Copy MCP Client JSON")
 				.menuGroup(MENU, "2")
-				.description("Copies an mcpServers JSON entry for MCP clients that use config files")
+				.description(
+					"Copies an mcpServers JSON entry for MCP clients that use config files")
 				.onAction(c -> copy(clientJson()))
 				.buildAndInstall(tool);
 

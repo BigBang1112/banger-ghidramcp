@@ -36,7 +36,8 @@ public final class Writes {
 			if (l.isEmpty()) {
 				continue;
 			}
-			if (!l.startsWith(TX_PREFIX) && !l.matches("^[^:]+: " + java.util.regex.Pattern.quote(TX_PREFIX) + ".*")) {
+			if (!l.startsWith(TX_PREFIX) &&
+				!l.matches("^[^:]+: " + java.util.regex.Pattern.quote(TX_PREFIX) + ".*")) {
 				return false;
 			}
 		}

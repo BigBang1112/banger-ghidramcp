@@ -39,7 +39,8 @@ public final class VtSessions implements AutoCloseable {
 			}
 			throw new ToolException(open.isEmpty()
 					? "No version tracking session is open. Use vt_create_session or vt_open_session."
-					: "Several sessions are open; pass 'session' as one of: " + String.join(", ", open.keySet()));
+					: "Several sessions are open; pass 'session' as one of: " +
+						String.join(", ", open.keySet()));
 		}
 		String n = name.trim();
 		for (Map.Entry<String, VTSessionDB> e : open.entrySet()) {
@@ -61,23 +62,27 @@ public final class VtSessions implements AutoCloseable {
 			return s;
 		}
 		catch (Exception e) {
-			throw new ToolException("Could not open session " + df.getPathname() + ": " + e.getMessage(), e);
+			throw new ToolException(
+				"Could not open session " + df.getPathname() + ": " + e.getMessage(), e);
 		}
 	}
 
 	/** Creates a session and stores it in the project. */
-	public synchronized VTSessionDB create(String name, String folderPath, Program source, Program destination) {
+	public synchronized VTSessionDB create(String name, String folderPath, Program source,
+			Program destination) {
 		if (source == destination) {
 			throw new ToolException("Source and destination must be different programs.");
 		}
 		if (!destination.canSave() || destination.getDomainFile().isReadOnly()) {
-			throw new ToolException("The destination program " + destination.getDomainFile().getPathname() +
-				" is read-only; version tracking writes markup into it.");
+			throw new ToolException(
+				"The destination program " + destination.getDomainFile().getPathname() +
+					" is read-only; version tracking writes markup into it.");
 		}
 		DomainFolder folder = folder(folderPath);
 		if (folder.getFile(name) != null) {
-			throw new ToolException("A file named '" + name + "' already exists in " + folder.getPathname() +
-				". Pick another name or open it with vt_open_session.");
+			throw new ToolException(
+				"A file named '" + name + "' already exists in " + folder.getPathname() +
+					". Pick another name or open it with vt_open_session.");
 		}
 		VTSessionDB session = null;
 		try {
@@ -124,13 +129,15 @@ public final class VtSessions implements AutoCloseable {
 			return byPath;
 		}
 		List<DomainFile> hits = projectSessions().stream()
-				.filter(df -> df.getName().equalsIgnoreCase(name) || df.getPathname().equalsIgnoreCase(name))
+				.filter(df -> df.getName().equalsIgnoreCase(name) ||
+					df.getPathname().equalsIgnoreCase(name))
 				.toList();
 		if (hits.size() == 1) {
 			return hits.get(0);
 		}
 		if (hits.isEmpty()) {
-			throw new ToolException("No version tracking session '" + name + "'. Use vt_list_sessions.");
+			throw new ToolException(
+				"No version tracking session '" + name + "'. Use vt_list_sessions.");
 		}
 		throw new ToolException("'" + name + "' matches several sessions; pass the full path: " +
 			String.join(", ", hits.stream().map(DomainFile::getPathname).toList()));

@@ -11,9 +11,9 @@ import banger.mcp.tools.CoreTools;
 import banger.mcp.tools.DataTools;
 import banger.mcp.tools.FunctionTools;
 import banger.mcp.tools.JobTools;
+import banger.mcp.tools.SymbolTools;
 import banger.mcp.tools.VtPipelineTools;
 import banger.mcp.tools.VtTools;
-import banger.mcp.tools.SymbolTools;
 import banger.mcp.tools.WriteTools;
 
 /** Assembles the server: every tool group, wired to a {@link GhidraEnv}. */
@@ -90,7 +90,8 @@ public final class BangerMcp {
 	 * @param policy      which tools may run; consulted on every call, so it may change live
 	 * @param bearerToken required bearer token, or null
 	 */
-	public static Server createServer(GhidraEnv env, int port, ToolPolicy policy, String bearerToken) {
+	public static Server createServer(GhidraEnv env, int port, ToolPolicy policy,
+			String bearerToken) {
 		GhidraContext ctx = new GhidraContext(env);
 		ctx.policy(policy);
 		McpServerHost host = new McpServerHost(tools(ctx),

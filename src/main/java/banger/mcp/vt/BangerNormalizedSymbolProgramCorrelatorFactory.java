@@ -16,7 +16,8 @@ import ghidra.program.model.symbol.Symbol;
  * folding count too. Unique matches get full confidence; up to "Maximum Candidates" ambiguous
  * candidates are reported with lower confidence for conflict resolution.
  */
-public class BangerNormalizedSymbolProgramCorrelatorFactory extends VTAbstractProgramCorrelatorFactory {
+public class BangerNormalizedSymbolProgramCorrelatorFactory
+		extends VTAbstractProgramCorrelatorFactory {
 
 	public static final String NAME = "BangerMCP: Normalized Symbol Name Match";
 
@@ -47,13 +48,15 @@ public class BangerNormalizedSymbolProgramCorrelatorFactory extends VTAbstractPr
 	}
 
 	@Override
-	protected VTProgramCorrelator doCreateCorrelator(Program src, AddressSetView srcSet, Program dst,
+	protected VTProgramCorrelator doCreateCorrelator(Program src, AddressSetView srcSet,
+			Program dst,
 			AddressSetView dstSet, VTOptions options) {
 		return new Correlator(src, srcSet, dst, dstSet, options);
 	}
 
 	static final class Correlator extends SymbolEvidenceCorrelator {
-		Correlator(Program src, AddressSetView srcSet, Program dst, AddressSetView dstSet, ToolOptions options) {
+		Correlator(Program src, AddressSetView srcSet, Program dst, AddressSetView dstSet,
+				ToolOptions options) {
 			super(src, srcSet, dst, dstSet, options);
 		}
 

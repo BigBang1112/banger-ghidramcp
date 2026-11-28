@@ -1,6 +1,7 @@
 package banger.mcp.ghidra;
 
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 
 import ghidra.program.model.address.Address;
@@ -33,7 +34,7 @@ public final class Fmt {
 
 	/** Lower-case source name: default, analysis, imported, user_defined. */
 	public static String source(SourceType s) {
-		return s == null ? null : s.name().toLowerCase();
+		return s == null ? null : s.name().toLowerCase(Locale.ROOT);
 	}
 
 	/** Qualified name ({@code ns::Class::method}); global symbols have no prefix. */

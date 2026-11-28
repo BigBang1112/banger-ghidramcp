@@ -2,6 +2,7 @@ import com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar
 
 plugins {
 	id 'com.gradleup.shadow' version '9.6.1' apply false
+	id 'com.diffplug.spotless' version '8.12.0'
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -103,8 +104,8 @@ tasks.named('buildExtension', Zip) {
 	exclude '**/*-thin.jar'
 	// Repository files that are not part of the installed extension. Patterns are matched against
 	// source paths (relative to the project directory), not paths inside the zip.
-	exclude 'PLAN*.md', 'gradle.properties', 'gradle/**', '.gitignore', '.git/**', '.github/**', 'ci/**',
-		'test-fixtures/**'
+	exclude 'PLAN*.md', 'CONTRIBUTING.md', 'gradle.properties', 'gradle/**', '.gitignore', '.git/**',
+		'.github/**', '.editorconfig', 'ci/**', 'config/**', 'test-fixtures/**'
 	from(shadowExtensionJar) {
 		into "${project.name}/lib"
 	}
@@ -115,6 +116,34 @@ tasks.named('processResources', ProcessResources) {
 	inputs.properties(props)
 	filesMatching('banger/mcp/build.properties') {
 		expand(props)
+	}
+}
+
+// ---------------------------------------------------------------------------------------------
+// Formatting: gradlew spotlessApply fixes, gradlew spotlessCheck (part of check) verifies.
+//
+// Uses Ghidra's own Eclipse profile (tabs, 100 columns, double-tab continuation) so the code
+// reads like Ghidra's. The profile is vendored from <Ghidra 12.2>/support/eclipse because it
+// differs between Ghidra releases, and both CI legs must format identically.
+// Comment and Javadoc formatting are off in that profile: wrap comments by hand at 100.
+// ---------------------------------------------------------------------------------------------
+spotless {
+	java {
+		target 'src/**/*.java', 'ghidra_scripts/**/*.java'
+		eclipse().configFile('config/eclipse/GhidraEclipseFormatter.xml',
+			'config/eclipse/banger-overrides.properties')
+		// Ghidra's organize-imports order (support/eclipse/GhidraSharedPreferences.epf).
+		importOrder('\\#', 'java', 'javax', 'org', 'com', '')
+		removeUnusedImports()
+		forbidWildcardImports()
+		trimTrailingWhitespace()
+		endWithNewline()
+	}
+	format 'misc', {
+		target '*.gradle', '*.md', '.gitignore', '.editorconfig', '.github/**/*.yml', 'ci/**/*.sh',
+			'test-fixtures/**/*.sh', 'test-fixtures/**/*.cpp'
+		trimTrailingWhitespace()
+		endWithNewline()
 	}
 }
 

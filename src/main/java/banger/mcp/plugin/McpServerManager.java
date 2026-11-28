@@ -102,7 +102,8 @@ public final class McpServerManager implements ToolPolicy {
 	/** The endpoint URL clients should connect to. */
 	public synchronized String endpoint() {
 		return server != null ? server.host().endpoint().toString()
-				: "http://" + McpServerHost.LOOPBACK + ":" + settings.effectivePort() + McpServerHost.ENDPOINT;
+				: "http://" + McpServerHost.LOOPBACK + ":" + settings.effectivePort() +
+					McpServerHost.ENDPOINT;
 	}
 
 	/** Tool calls served since Ghidra started. */

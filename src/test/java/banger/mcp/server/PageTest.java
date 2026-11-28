@@ -17,7 +17,8 @@ class PageTest {
 
 	@Test
 	void pagesThroughAllItems() {
-		Map<String, Object> first = Page.of("items", ITEMS, new ToolArgs(Map.of("limit", 10)), Map.of());
+		Map<String, Object> first =
+			Page.of("items", ITEMS, new ToolArgs(Map.of("limit", 10)), Map.of());
 		assertEquals(25, first.get("total"));
 		assertEquals(ITEMS.subList(0, 10), first.get("items"));
 		assertEquals("10", first.get("next_cursor"));
@@ -32,7 +33,8 @@ class PageTest {
 	void largePagesStopBeforeTheSizeBudget() {
 		String big = "x".repeat(10_000);
 		List<String> rows = IntStream.range(0, 100).mapToObj(i -> big).toList();
-		Map<String, Object> page = Page.of("items", rows, new ToolArgs(Map.of("limit", 100)), Map.of());
+		Map<String, Object> page =
+			Page.of("items", rows, new ToolArgs(Map.of("limit", 100)), Map.of());
 		int n = ((List<?>) page.get("items")).size();
 		assertTrue(n < 100 && n > 5, "page of " + n);
 		assertEquals(Integer.toString(n), page.get("next_cursor"));

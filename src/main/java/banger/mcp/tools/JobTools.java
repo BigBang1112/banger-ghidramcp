@@ -21,8 +21,10 @@ public final class JobTools {
 			"Progress of a background job (state running/done/failed/cancelled, message, " +
 				"progress) and, once done, its result. Pass wait_seconds to wait for completion " +
 				"instead of polling. Without job_id, lists recent jobs.",
-			Schema.object().string("job_id", "Id returned by the tool that started the job.")
-					.integer("wait_seconds", "Wait up to this long for the job to finish (0-60, default 0).")
+			Schema.object()
+					.string("job_id", "Id returned by the tool that started the job.")
+					.integer("wait_seconds",
+						"Wait up to this long for the job to finish (0-60, default 0).")
 					.build(),
 			ToolDef.Hints.READ_ONLY, args -> {
 				if (!args.has("job_id")) {

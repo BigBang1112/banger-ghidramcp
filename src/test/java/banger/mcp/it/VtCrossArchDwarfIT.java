@@ -43,7 +43,8 @@ class VtCrossArchDwarfIT {
 
 	@BeforeAll
 	static void setUp() throws Exception {
-		assumeTrue(GhidraFixture.Flavor.DWARF_CROSS.available(), "i386 DWARF fixture not built (build-dwarf.sh)");
+		assumeTrue(GhidraFixture.Flavor.DWARF_CROSS.available(),
+			"i386 DWARF fixture not built (build-dwarf.sh)");
 		s = GhidraFixture.get().pair("xd", GhidraFixture.Flavor.DWARF_CROSS);
 		truth = truth(program(X64), program(X86));
 		inverse = new HashMap<>();
@@ -60,7 +61,8 @@ class VtCrossArchDwarfIT {
 
 	private static JsonObject finished(JsonObject job) {
 		if (!"done".equals(job.get("state").getAsString())) {
-			job = obj("job_status", Map.of("job_id", job.get("job_id").getAsString(), "wait_seconds", 60));
+			job = obj("job_status",
+				Map.of("job_id", job.get("job_id").getAsString(), "wait_seconds", 60));
 		}
 		assertEquals("done", job.get("state").getAsString(), job.toString());
 		return job.getAsJsonObject("result");
@@ -78,13 +80,16 @@ class VtCrossArchDwarfIT {
 	@Test
 	@Order(2)
 	void vtableAndStringCorrelatorsAlone() {
-		obj("vt_create_session", Map.of("source", X64, "destination", X86, "name", "xd_structural"));
+		obj("vt_create_session",
+			Map.of("source", X64, "destination", X86, "name", "xd_structural"));
 		for (String correlator : List.of("VTable Slot Match", "String Reference Match")) {
-			finished(obj("vt_run_correlator", Map.of("session", "xd_structural", "correlator", correlator,
-				"wait_seconds", 60)));
+			finished(obj("vt_run_correlator",
+				Map.of("session", "xd_structural", "correlator", correlator,
+					"wait_seconds", 60)));
 		}
 		List<String> vt = checkPrecision("xd_structural", "VTable Slot Match");
-		for (String m : List.of("fixture::Rectangle::area", "fixture::Rectangle::kind", "fixture::Circle::area",
+		for (String m : List.of("fixture::Rectangle::area", "fixture::Rectangle::kind",
+			"fixture::Circle::area",
 			"fixture::Circle::kind")) {
 			assertTrue(vt.contains(m), m + " not matched by vtable slots: " + vt);
 		}
@@ -101,7 +106,8 @@ class VtCrossArchDwarfIT {
 			"name", "xd_session", "bsim", false, "wait_seconds", 60)));
 		System.out.println("xd pipeline steps: " + r.get("steps"));
 		assertEquals("cross_arch", r.get("profile").getAsString());
-		JsonArray accepted = all("xd_session", Map.of("status", "accepted", "type", "function", "unique", true));
+		JsonArray accepted =
+			all("xd_session", Map.of("status", "accepted", "type", "function", "unique", true));
 		int correct = 0;
 		List<String> wrong = new ArrayList<>();
 		for (JsonElement e : accepted) {
@@ -114,8 +120,9 @@ class VtCrossArchDwarfIT {
 			}
 		}
 		double recall = (double) correct / truth.size();
-		System.out.println("xd pipeline: truth=" + truth.size() + " accepted=" + accepted.size() + " correct=" +
-			correct + " wrong=" + wrong.size() + " recall=" + recall);
+		System.out.println(
+			"xd pipeline: truth=" + truth.size() + " accepted=" + accepted.size() + " correct=" +
+				correct + " wrong=" + wrong.size() + " recall=" + recall);
 		assertTrue(wrong.isEmpty(), "wrong matches accepted: " + Fmt.clip(wrong.toString(), 3000));
 		assertTrue(recall >= 0.95, "recall " + recall + " (" + correct + "/" + truth.size() + ")");
 	}
@@ -123,8 +130,9 @@ class VtCrossArchDwarfIT {
 	@Test
 	@Order(4)
 	void diffReportAndTypePorting() {
-		JsonObject r = finished(obj("vt_diff_report", Map.of("session", "xd_session", "format", "json",
-			"wait_seconds", 60)));
+		JsonObject r =
+			finished(obj("vt_diff_report", Map.of("session", "xd_session", "format", "json",
+				"wait_seconds", 60)));
 		JsonObject summary = r.getAsJsonObject("summary");
 		System.out.println("xd diff summary: " + summary);
 		assertTrue(r.get("cross_architecture").getAsBoolean());
@@ -135,13 +143,16 @@ class VtCrossArchDwarfIT {
 				System.out.println("xd changed: " + e);
 			}
 		});
-		for (String f : List.of("fixture::checksum", "fixture::parse_packet", "fixture::sum_nodes")) {
-			assertFalse(changed.contains("\"" + f + "\""), f + " reported as changed: " + Fmt.clip(changed, 3000));
+		for (String f : List.of("fixture::checksum", "fixture::parse_packet",
+			"fixture::sum_nodes")) {
+			assertFalse(changed.contains("\"" + f + "\""),
+				f + " reported as changed: " + Fmt.clip(changed, 3000));
 		}
 
 		// DWARF structures: re-laid out for 32-bit like PDB ones.
-		JsonObject node = obj("vt_port_types", Map.of("session", "xd_session", "types", List.of("/DWARF/fixture.cpp/fixture/Node"),
-			"overwrite", true, "dry_run", true));
+		JsonObject node = obj("vt_port_types",
+			Map.of("session", "xd_session", "types", List.of("/DWARF/fixture.cpp/fixture/Node"),
+				"overwrite", true, "dry_run", true));
 		System.out.println("xd port Node: " + node);
 		JsonObject n = node.getAsJsonArray("composites").get(0).getAsJsonObject();
 		assertEquals("16 -> 8", n.get("size").getAsString(), node.toString());
@@ -163,9 +174,11 @@ class VtCrossArchDwarfIT {
 				wrong.add(row.toString());
 			}
 		}
-		System.out.println("xd " + correlator + ": " + rows.size() + " matches, " + names.size() + " confirmed, " +
-			wrong.size() + " wrong");
-		assertTrue(wrong.isEmpty(), correlator + " wrong matches: " + Fmt.clip(wrong.toString(), 3000));
+		System.out.println(
+			"xd " + correlator + ": " + rows.size() + " matches, " + names.size() + " confirmed, " +
+				wrong.size() + " wrong");
+		assertTrue(wrong.isEmpty(),
+			correlator + " wrong matches: " + Fmt.clip(wrong.toString(), 3000));
 		return names;
 	}
 
@@ -179,7 +192,8 @@ class VtCrossArchDwarfIT {
 			args.put("cursor", cursor);
 			JsonObject page = obj("vt_matches", args);
 			out.addAll(page.getAsJsonArray("matches"));
-			cursor = page.get("next_cursor").isJsonNull() ? null : page.get("next_cursor").getAsString();
+			cursor =
+				page.get("next_cursor").isJsonNull() ? null : page.get("next_cursor").getAsString();
 		}
 		return out;
 	}
@@ -192,11 +206,13 @@ class VtCrossArchDwarfIT {
 		byName(a, n).forEach((name, fs) -> {
 			List<Function> other = dst.get(name);
 			if (fs.size() == 1 && other != null && other.size() == 1) {
-				out.put(Fmt.addr(fs.get(0).getEntryPoint()), Fmt.addr(other.get(0).getEntryPoint()));
+				out.put(Fmt.addr(fs.get(0).getEntryPoint()),
+					Fmt.addr(other.get(0).getEntryPoint()));
 			}
 		});
 		for (Symbol sa : a.getSymbolTable().getAllSymbols(false)) {
-			if (sa.getName().startsWith("_ZN7fixture5scale") && a.getFunctionManager().getFunctionAt(sa.getAddress()) != null) {
+			if (sa.getName().startsWith("_ZN7fixture5scale") &&
+				a.getFunctionManager().getFunctionAt(sa.getAddress()) != null) {
 				for (Symbol sb : b.getSymbolTable().getSymbols(sa.getName())) {
 					out.put(Fmt.addr(sa.getAddress()), Fmt.addr(sb.getAddress()));
 				}

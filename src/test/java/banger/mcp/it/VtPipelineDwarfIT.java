@@ -11,7 +11,8 @@ class VtPipelineDwarfIT extends VtPipelineChecks {
 
 	@BeforeAll
 	static void setUp() throws Exception {
-		assumeTrue(GhidraFixture.Flavor.DWARF.available(), "DWARF fixture not built (build-dwarf.sh)");
+		assumeTrue(GhidraFixture.Flavor.DWARF.available(),
+			"DWARF fixture not built (build-dwarf.sh)");
 		s = GhidraFixture.get().pair("dw", GhidraFixture.Flavor.DWARF);
 	}
 

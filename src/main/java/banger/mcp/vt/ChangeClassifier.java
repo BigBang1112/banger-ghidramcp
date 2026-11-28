@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
@@ -46,18 +47,19 @@ public final class ChangeClassifier {
 		IDENTICAL, RELOCATED_ONLY, CODEGEN_ONLY, CONSISTENT, CHANGED;
 
 		public String key() {
-			return name().toLowerCase();
+			return name().toLowerCase(Locale.ROOT);
 		}
 	}
 
-	public record Result(Kind kind, Map<String, Object> detail) {
-	}
+	public record Result(Kind kind, Map<String, Object> detail) {}
 
 	private static final List<Map.Entry<Pattern, String>> MASKS = List.of(
 		Map.entry(Pattern.compile("\\b[a-z]{0,5}Var\\d+\\b"), "VAR"),
 		Map.entry(Pattern.compile("\\blocal_[0-9a-f]+(?:_[0-9a-f]+)?\\b"), "LOCAL"),
 		Map.entry(Pattern.compile("\\b(?:extraout|in|unaff)_[A-Za-z0-9_]+\\b"), "REG"),
-		Map.entry(Pattern.compile("\\b(?:DAT|PTR|LAB|FUN|SUB|UNK|BYTE|WORD|DWORD|QWORD|switchD|caseD|thunk_FUN)_[0-9A-Za-z_]+\\b"), "SYM"),
+		Map.entry(Pattern.compile(
+			"\\b(?:DAT|PTR|LAB|FUN|SUB|UNK|BYTE|WORD|DWORD|QWORD|switchD|caseD|thunk_FUN)_[0-9A-Za-z_]+\\b"),
+			"SYM"),
 		Map.entry(Pattern.compile("\\b[su]_[A-Za-z0-9_]*_[0-9a-f]{6,}\\b"), "STR"),
 		Map.entry(Pattern.compile("\\b0x[0-9a-fA-F]{7,16}\\b"), "ADDR"));
 
@@ -77,7 +79,8 @@ public final class ChangeClassifier {
 		this.dst = session.getDestinationProgram();
 		this.crossArch = Preflight.isCrossArchitecture(src, dst);
 		for (VTAssociation a : session.getAssociationManager().getAssociations()) {
-			if (a.getStatus() != VTAssociationStatus.ACCEPTED || a.getType() != VTAssociationType.FUNCTION) {
+			if (a.getStatus() != VTAssociationStatus.ACCEPTED ||
+				a.getType() != VTAssociationType.FUNCTION) {
 				continue;
 			}
 			accepted.put(a.getSourceAddress(), a.getDestinationAddress());
@@ -105,7 +108,8 @@ public final class ChangeClassifier {
 		return crossArch;
 	}
 
-	public Result classify(Function sf, Function df, TaskMonitor monitor) throws CancelledException {
+	public Result classify(Function sf, Function df, TaskMonitor monitor)
+			throws CancelledException {
 		Map<String, Object> d = new LinkedHashMap<>();
 		if (crossArch) {
 			// Instructions, constants and offsets all differ by pointer size; what the function
@@ -115,19 +119,23 @@ public final class ChangeClassifier {
 			return new Result(d.isEmpty() ? Kind.CONSISTENT : Kind.CHANGED, d);
 		}
 		boolean sameSize = sf.getBody().getNumAddresses() == df.getBody().getNumAddresses();
-		if (sameSize && hash(ExactBytesFunctionHasher.INSTANCE, sf, monitor) == hash(ExactBytesFunctionHasher.INSTANCE, df, monitor)) {
+		if (sameSize && hash(ExactBytesFunctionHasher.INSTANCE, sf,
+			monitor) == hash(ExactBytesFunctionHasher.INSTANCE, df, monitor)) {
 			return new Result(Kind.IDENTICAL, d);
 		}
-		if (hash(ExactInstructionsFunctionHasher.INSTANCE, sf, monitor) == hash(ExactInstructionsFunctionHasher.INSTANCE, df, monitor)) {
+		if (hash(ExactInstructionsFunctionHasher.INSTANCE, sf,
+			monitor) == hash(ExactInstructionsFunctionHasher.INSTANCE, df, monitor)) {
 			return new Result(Kind.RELOCATED_ONLY, d);
 		}
 		List<String> a = normalize(decompilers.decompile(sf, 60).lines(), true);
 		List<String> b = normalize(decompilers.decompile(df, 60).lines(), false);
-		boolean sigChanged = !mapNames(sf.getPrototypeString(false, false)).equals(df.getPrototypeString(false, false));
+		boolean sigChanged = !mapNames(sf.getPrototypeString(false, false))
+				.equals(df.getPrototypeString(false, false));
 		if (a.equals(b) && !sigChanged) {
 			return new Result(Kind.CODEGEN_ONLY, d);
 		}
-		LineDiff.Result diff = LineDiff.diff(a, b, "source " + Fmt.qualified(sf), "destination " + Fmt.qualified(df), 2);
+		LineDiff.Result diff = LineDiff.diff(a, b, "source " + Fmt.qualified(sf),
+			"destination " + Fmt.qualified(df), 2);
 		d.put("lines_added", diff.added());
 		d.put("lines_removed", diff.removed());
 		if (sigChanged) {
@@ -141,7 +149,8 @@ public final class ChangeClassifier {
 		return new Result(Kind.CHANGED, d);
 	}
 
-	private static long hash(FunctionHasher h, Function f, TaskMonitor monitor) throws CancelledException {
+	private static long hash(FunctionHasher h, Function f, TaskMonitor monitor)
+			throws CancelledException {
 		synchronized (h) { // Ghidra's hasher singletons share one digest
 			return h.hash(f, monitor);
 		}
@@ -196,7 +205,8 @@ public final class ChangeClassifier {
 			if (isCodegenHelper(r)) {
 				continue;
 			}
-			Address mapped = r.isExternal() ? externalCounterpart(r) : accepted.get(r.getEntryPoint());
+			Address mapped =
+				r.isExternal() ? externalCounterpart(r) : accepted.get(r.getEntryPoint());
 			if (mapped == null && c != r) {
 				mapped = accepted.get(c.getEntryPoint()); // thunk matched directly
 				if (mapped != null) {
@@ -246,10 +256,12 @@ public final class ChangeClassifier {
 	 * Name key for callees without a match: ignores x86 C decoration (_name, _name@8) and the
 	 * local stack-protector wrapper that 32-bit PIC code calls instead of __stack_chk_fail.
 	 */
-	private static final Pattern DECORATION = Pattern.compile("^_+|@\\d+$|(?<=stack_chk_fail)_local$");
+	private static final Pattern DECORATION =
+		Pattern.compile("^_+|@\\d+$|(?<=stack_chk_fail)_local$");
 
 	/** Calls that only exist because of the instruction set, e.g. i386 PIC base-register thunks. */
-	private static final Pattern CODEGEN_HELPER = Pattern.compile("^__(?:x86|i686)\\.get_pc_thunk\\.[a-z]+$");
+	private static final Pattern CODEGEN_HELPER =
+		Pattern.compile("^__(?:x86|i686)\\.get_pc_thunk\\.[a-z]+$");
 
 	private static String calleeKey(Function f) {
 		return DECORATION.matcher(f.getName()).replaceAll("");

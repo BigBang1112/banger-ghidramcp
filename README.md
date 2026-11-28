@@ -160,7 +160,10 @@ The **Window → BangerMCP** panel (also under **Tools → BangerMCP → Status.
 set GHIDRA_INSTALL_DIR=C:\path\to\ghidra_12.2_PUBLIC
 gradlew buildExtension      # -> dist/BangerGhidraMCP-<version>-ghidra_<that version>.zip
 gradlew test
+gradlew spotlessApply       # format the code (CI fails on unformatted code)
 ```
+
+Code style and conventions are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 The integration tests start a real headless Ghidra in the test JVM and analyze two versions of a small C++ program ([fixture.cpp](test-fixtures/symbols/fixture.cpp)); v2 changes, adds and renames functions. There are two flavors, and each test class skips when its flavor isn't built:
 - **MSVC PE + PDB:** `test-fixtures\symbols\build-msvc.bat` (needs Visual Studio with C++ tools, found automatically with vswhere). Builds v1 and v2 for x64, plus v1 for 32-bit x86 for the cross-architecture tests. Used by all integration tests.
@@ -173,7 +176,7 @@ The integration tests start a real headless Ghidra in the test JVM and analyze t
 ## CI
 
 Two workflows, kept apart so that only tag pushes can write anything:
-- [ci.yml](.github/workflows/ci.yml) runs on every push to `main` and every pull request, with read-only permissions. On Ubuntu, for each Ghidra in the matrix (12.2 on JDK 25 and 12.1.4 on JDK 21), it downloads Ghidra (checking its SHA-256), builds the DWARF fixtures with g++, runs the tests, runs the install smoke test, and uploads the zip as an artifact.
+- [ci.yml](.github/workflows/ci.yml) runs on every push to `main` and every pull request, with read-only permissions. On Ubuntu, for each Ghidra in the matrix (12.2 on JDK 25 and 12.1.4 on JDK 21), it downloads Ghidra (checking its SHA-256), builds the DWARF fixtures with g++, checks formatting, runs the tests, runs the install smoke test, and uploads the zip as an artifact.
   A second job, on Windows, builds the MSVC + PDB fixtures, runs the integration tests that need them, and runs the smoke test on that PE + PDB pair.
 - [release.yml](.github/workflows/release.yml) runs only when a `v*` tag is pushed. It runs the whole of `ci.yml` first (as a reusable workflow, in the same run), then publishes the zips that just passed as one immutable release (see below). [ghidra-watch.yml](.github/workflows/ghidra-watch.yml) opens an issue each week when a newer Ghidra is out, because extensions must match the Ghidra version exactly.
 

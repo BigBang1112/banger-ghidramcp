@@ -48,11 +48,13 @@ public final class CrossArchMarkup {
 			throw new IllegalStateException("not a function match");
 		}
 		FunctionDefinitionDataType from = new FunctionDefinitionDataType(sf, true);
-		FunctionDefinitionDataType to = new FunctionDefinitionDataType(df.getName(), dst.getDataTypeManager());
+		FunctionDefinitionDataType to =
+			new FunctionDefinitionDataType(df.getName(), dst.getDataTypeManager());
 		to.setReturnType(porter.portType(from.getReturnType()));
 		List<ParameterDefinition> params = new ArrayList<>();
 		for (ParameterDefinition p : from.getArguments()) {
-			params.add(new ParameterDefinitionImpl(p.getName(), porter.portType(p.getDataType()), p.getComment()));
+			params.add(new ParameterDefinitionImpl(p.getName(), porter.portType(p.getDataType()),
+				p.getComment()));
 		}
 		to.setArguments(params.toArray(ParameterDefinition[]::new));
 		to.setVarArgs(from.hasVarArgs());
@@ -72,6 +74,7 @@ public final class CrossArchMarkup {
 			throw new IllegalStateException("no data at the source address");
 		}
 		DataType t = porter.portType(sd.getDataType());
-		DataUtilities.createData(dst, a.getDestinationAddress(), t, -1, ClearDataMode.CLEAR_ALL_UNDEFINED_CONFLICT_DATA);
+		DataUtilities.createData(dst, a.getDestinationAddress(), t, -1,
+			ClearDataMode.CLEAR_ALL_UNDEFINED_CONFLICT_DATA);
 	}
 }

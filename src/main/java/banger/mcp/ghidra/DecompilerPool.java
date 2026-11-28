@@ -31,8 +31,7 @@ import ghidra.util.task.TaskMonitor;
 public final class DecompilerPool implements AutoCloseable {
 
 	/** Decompiled function as lines, with the lowest address each line maps to (may be null). */
-	public record Decompiled(String signature, List<String> lines, List<Address> lineAddresses) {
-	}
+	public record Decompiled(String signature, List<String> lines, List<Address> lineAddresses) {}
 
 	private static final int PER_PROGRAM = 2;
 	private static final int CACHE_SIZE = 256;
@@ -72,7 +71,8 @@ public final class DecompilerPool implements AutoCloseable {
 	public HighFunction highFunction(Function f, int timeoutSeconds) {
 		HighFunction hf = run(f, timeoutSeconds).getHighFunction();
 		if (hf == null) {
-			throw new ToolException("The decompiler produced no variable model for " + Fmt.qualified(f) + ".");
+			throw new ToolException(
+				"The decompiler produced no variable model for " + Fmt.qualified(f) + ".");
 		}
 		return hf;
 	}

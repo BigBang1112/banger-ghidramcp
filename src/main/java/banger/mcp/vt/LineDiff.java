@@ -12,15 +12,16 @@ public final class LineDiff {
 	private LineDiff() {
 	}
 
-	public record Result(String unified, int added, int removed, boolean identical) {
-	}
+	public record Result(String unified, int added, int removed, boolean identical) {}
 
-	public static Result diff(List<String> a, List<String> b, String labelA, String labelB, int context) {
+	public static Result diff(List<String> a, List<String> b, String labelA, String labelB,
+			int context) {
 		if (a.equals(b)) {
 			return new Result("", 0, 0, true);
 		}
 		if (a.size() > MAX_LINES || b.size() > MAX_LINES) {
-			return new Result("(functions too large to diff: " + a.size() + " vs " + b.size() + " lines)",
+			return new Result(
+				"(functions too large to diff: " + a.size() + " vs " + b.size() + " lines)",
 				b.size(), a.size(), false);
 		}
 		int n = a.size(), m = b.size();
@@ -96,8 +97,15 @@ public final class LineDiff {
 					bCount++;
 				}
 			}
-			sb.append("@@ -").append(aLine).append(',').append(aCount)
-					.append(" +").append(bLine).append(',').append(bCount).append(" @@\n");
+			sb.append("@@ -")
+					.append(aLine)
+					.append(',')
+					.append(aCount)
+					.append(" +")
+					.append(bLine)
+					.append(',')
+					.append(bCount)
+					.append(" @@\n");
 			for (int x = start; x < end; x++) {
 				sb.append(ops.get(x)[0]).append(text.get(x)).append('\n');
 			}

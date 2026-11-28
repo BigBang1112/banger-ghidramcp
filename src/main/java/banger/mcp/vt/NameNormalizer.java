@@ -28,8 +28,7 @@ import ghidra.program.model.symbol.SymbolType;
  */
 public final class NameNormalizer {
 
-	private record Rule(String name, Pattern pattern, String replacement) {
-	}
+	private record Rule(String name, Pattern pattern, String replacement) {}
 
 	private static final NameNormalizer DEFAULT = load();
 
@@ -37,7 +36,8 @@ public final class NameNormalizer {
 	private final List<String> ignoredPrefixes;
 	private final List<Pattern> ignoredPatterns;
 
-	private NameNormalizer(List<Rule> rules, List<String> ignoredPrefixes, List<Pattern> ignoredPatterns) {
+	private NameNormalizer(List<Rule> rules, List<String> ignoredPrefixes,
+			List<Pattern> ignoredPatterns) {
 		this.rules = rules;
 		this.ignoredPrefixes = ignoredPrefixes;
 		this.ignoredPatterns = ignoredPatterns;
@@ -84,7 +84,8 @@ public final class NameNormalizer {
 	public Set<String> namesAt(Program p, ghidra.program.model.address.Address a) {
 		Set<String> out = new LinkedHashSet<>();
 		for (Symbol s : p.getSymbolTable().getSymbols(a)) {
-			if (isEvidence(s) && s.getSymbolType() != SymbolType.PARAMETER && s.getSymbolType() != SymbolType.LOCAL_VAR) {
+			if (isEvidence(s) && s.getSymbolType() != SymbolType.PARAMETER &&
+				s.getSymbolType() != SymbolType.LOCAL_VAR) {
 				out.add(normalize(s.getName(true)));
 			}
 		}
@@ -98,14 +99,17 @@ public final class NameNormalizer {
 	}
 
 	private static NameNormalizer load() {
-		try (InputStream in = NameNormalizer.class.getResourceAsStream("/banger/mcp/vt/normalization-rules.json")) {
+		try (InputStream in =
+			NameNormalizer.class.getResourceAsStream("/banger/mcp/vt/normalization-rules.json")) {
 			if (in == null) {
-				throw new IllegalStateException("normalization-rules.json missing from the extension jar");
+				throw new IllegalStateException(
+					"normalization-rules.json missing from the extension jar");
 			}
 			return parse(new InputStreamReader(in, StandardCharsets.UTF_8));
 		}
 		catch (Exception e) {
-			throw new IllegalStateException("Cannot load normalization rules: " + e.getMessage(), e);
+			throw new IllegalStateException("Cannot load normalization rules: " + e.getMessage(),
+				e);
 		}
 	}
 
@@ -114,7 +118,8 @@ public final class NameNormalizer {
 		List<Rule> rules = new ArrayList<>();
 		for (JsonElement e : root.getAsJsonArray("rules")) {
 			JsonObject r = e.getAsJsonObject();
-			rules.add(new Rule(r.get("name").getAsString(), Pattern.compile(r.get("pattern").getAsString()),
+			rules.add(new Rule(r.get("name").getAsString(),
+				Pattern.compile(r.get("pattern").getAsString()),
 				r.get("replacement").getAsString()));
 		}
 		List<String> prefixes = new ArrayList<>();

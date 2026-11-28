@@ -35,8 +35,7 @@ abstract class SymbolEvidenceCorrelator extends VTAbstractProgramCorrelator {
 	static final String MAX_CANDIDATES = "Maximum Candidates";
 
 	/** A function entry or data start with the keys that identify it. */
-	record Location(Address address, VTAssociationType type, Set<String> keys, int length) {
-	}
+	record Location(Address address, VTAssociationType type, Set<String> keys, int length) {}
 
 	protected final NameNormalizer normalizer = NameNormalizer.get();
 
@@ -58,7 +57,8 @@ abstract class SymbolEvidenceCorrelator extends VTAbstractProgramCorrelator {
 		monitor.setMessage("Indexing source symbols");
 		List<Location> src = index(getSourceProgram(), getSourceAddressSet(), data, monitor);
 		monitor.setMessage("Indexing destination symbols");
-		List<Location> dst = index(getDestinationProgram(), getDestinationAddressSet(), data, monitor);
+		List<Location> dst =
+			index(getDestinationProgram(), getDestinationAddressSet(), data, monitor);
 
 		Map<String, List<Location>> dstByKey = byKey(dst);
 		Map<String, List<Location>> srcByKey = byKey(src);
@@ -98,7 +98,8 @@ abstract class SymbolEvidenceCorrelator extends VTAbstractProgramCorrelator {
 		}
 	}
 
-	private static int reverseCount(Location d, Map<String, List<Location>> srcByKey, VTAssociationType type) {
+	private static int reverseCount(Location d, Map<String, List<Location>> srcByKey,
+			VTAssociationType type) {
 		Set<Address> seen = new LinkedHashSet<>();
 		for (String k : d.keys()) {
 			for (Location s : srcByKey.getOrDefault(k, List.of())) {
@@ -130,8 +131,9 @@ abstract class SymbolEvidenceCorrelator extends VTAbstractProgramCorrelator {
 			}
 			Set<String> keys = keysAt(p, f.getEntryPoint());
 			if (!keys.isEmpty()) {
-				out.put(f.getEntryPoint(), new Location(f.getEntryPoint(), VTAssociationType.FUNCTION, keys,
-					(int) f.getBody().getNumAddresses()));
+				out.put(f.getEntryPoint(),
+					new Location(f.getEntryPoint(), VTAssociationType.FUNCTION, keys,
+						(int) f.getBody().getNumAddresses()));
 			}
 		}
 		if (data) {
@@ -144,7 +146,8 @@ abstract class SymbolEvidenceCorrelator extends VTAbstractProgramCorrelator {
 				}
 				Set<String> keys = keysAt(p, d.getAddress());
 				if (!keys.isEmpty()) {
-					out.put(d.getAddress(), new Location(d.getAddress(), VTAssociationType.DATA, keys, d.getLength()));
+					out.put(d.getAddress(),
+						new Location(d.getAddress(), VTAssociationType.DATA, keys, d.getLength()));
 				}
 			}
 		}

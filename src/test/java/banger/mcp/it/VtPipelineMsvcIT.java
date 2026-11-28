@@ -11,7 +11,8 @@ class VtPipelineMsvcIT extends VtPipelineChecks {
 
 	@BeforeAll
 	static void setUp() throws Exception {
-		assumeTrue(GhidraFixture.Flavor.MSVC.available(), "MSVC fixture not built (build-msvc.bat)");
+		assumeTrue(GhidraFixture.Flavor.MSVC.available(),
+			"MSVC fixture not built (build-msvc.bat)");
 		s = GhidraFixture.get().pair("ap", GhidraFixture.Flavor.MSVC);
 	}
 

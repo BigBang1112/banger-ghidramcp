@@ -64,6 +64,11 @@ jobs:
           sh test-fixtures/symbols/build-dwarf.sh
           test -f test-fixtures/symbols/fixture_dwarf_x86
 
+      # Fails on unformatted code; fix locally with gradlew spotlessApply. Runs first because it
+      # takes seconds and the tests take minutes.
+      - name: Check formatting
+        run: bash ./gradlew --no-daemon spotlessCheck
+
       - name: Test and package
         run: bash ./gradlew --no-daemon test buildExtension
 

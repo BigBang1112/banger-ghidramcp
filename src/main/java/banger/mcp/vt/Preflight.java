@@ -20,15 +20,20 @@ public final class Preflight {
 		List<String> warnings = new ArrayList<>();
 		boolean crossArch = isCrossArchitecture(src, dst);
 		if (crossArch) {
-			warnings.add("Different architectures (" + src.getLanguageID() + " vs " + dst.getLanguageID() +
+			warnings.add("Different architectures (" + src.getLanguageID() + " vs " +
+				dst.getLanguageID() +
 				"): byte, instruction and mnemonic matching cannot work, so the pipeline uses its " +
 				"cross-architecture profile (names, vtable slots, strings, data, references). " +
 				"Calling conventions are not transferred, and data types need vt_port_types when " +
 				"pointer sizes differ.");
 		}
-		else if (!src.getCompilerSpec().getCompilerSpecID().equals(dst.getCompilerSpec().getCompilerSpecID())) {
-			warnings.add("Different compiler specs (" + src.getCompilerSpec().getCompilerSpecID() + " vs " +
-				dst.getCompilerSpec().getCompilerSpecID() + "); signatures may not transfer cleanly.");
+		else if (!src.getCompilerSpec()
+				.getCompilerSpecID()
+				.equals(dst.getCompilerSpec().getCompilerSpecID())) {
+			warnings.add(
+				"Different compiler specs (" + src.getCompilerSpec().getCompilerSpecID() + " vs " +
+					dst.getCompilerSpec().getCompilerSpecID() +
+					"); signatures may not transfer cleanly.");
 		}
 		for (Program p : List.of(src, dst)) {
 			if (!GhidraProgramUtilities.isAnalyzed(p)) {
@@ -40,8 +45,9 @@ public final class Preflight {
 		String sv = (String) sc.get("verdict");
 		String dv = (String) dc.get("verdict");
 		if (!"symbolized".equals(dv)) {
-			warnings.add("The destination is " + dv + ": name-based correlators will find fewer matches, " +
-				"and byte/reference correlators will do more of the work.");
+			warnings.add(
+				"The destination is " + dv + ": name-based correlators will find fewer matches, " +
+					"and byte/reference correlators will do more of the work.");
 		}
 		if (!"symbolized".equals(sv)) {
 			warnings.add("The source is " + sv + ": there is less name evidence to match on.");
@@ -49,7 +55,8 @@ public final class Preflight {
 		boolean srcDebug = (Boolean) sc.get("pdb_loaded") || (Boolean) sc.get("dwarf_loaded");
 		boolean dstDebug = (Boolean) dc.get("pdb_loaded") || (Boolean) dc.get("dwarf_loaded");
 		if (srcDebug != dstDebug) {
-			warnings.add("Only one side has debug info applied; expect names that exist on one side only.");
+			warnings.add(
+				"Only one side has debug info applied; expect names that exist on one side only.");
 		}
 		if (!dst.canSave() || dst.getDomainFile().isReadOnly()) {
 			errors.add("The destination is read-only; markup cannot be applied to it.");
@@ -59,8 +66,10 @@ public final class Preflight {
 		out.put("cross_architecture", crossArch);
 		out.put("profile", crossArch ? "cross_arch" : "same_arch");
 		out.put("evidence", crossArch
-				? List.of("names", "vtable_slots", "string_references", "exact_data", "references", "implied", "bsim")
-				: List.of("names", "exact_bytes", "exact_instructions", "exact_mnemonics", "vtable_slots",
+				? List.of("names", "vtable_slots", "string_references", "exact_data", "references",
+					"implied", "bsim")
+				: List.of("names", "exact_bytes", "exact_instructions", "exact_mnemonics",
+					"vtable_slots",
 					"string_references", "exact_data", "references", "implied", "bsim"));
 		out.put("errors", errors);
 		out.put("warnings", warnings);

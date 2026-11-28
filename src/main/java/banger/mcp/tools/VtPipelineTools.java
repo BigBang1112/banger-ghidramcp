@@ -62,12 +62,18 @@ public final class VtPipelineTools {
 					.string("source", "Source (old, annotated) program, to create a new session.")
 					.string("destination", "Destination (new) program, to create a new session.")
 					.string("name", "Name for a new session.")
-					.bool("include_data", "Also match data (globals, strings, tables). Default true.")
-					.string("min_reference_similarity", "Minimum score to accept a reference-based match (default 0.8).")
-					.integer("min_implied_votes", "Accepted matches that must imply a match before it is accepted (default 2).")
-					.bool("auto_accept", "Accept confident matches (default true). False only proposes them.")
-					.bool("bsim", "Add BSim similarity proposals for review (never auto-accepted; default true).")
-					.choice("profile", "auto (default: cross_arch when the languages differ), same_arch or cross_arch.",
+					.bool("include_data",
+						"Also match data (globals, strings, tables). Default true.")
+					.string("min_reference_similarity",
+						"Minimum score to accept a reference-based match (default 0.8).")
+					.integer("min_implied_votes",
+						"Accepted matches that must imply a match before it is accepted (default 2).")
+					.bool("auto_accept",
+						"Accept confident matches (default true). False only proposes them.")
+					.bool("bsim",
+						"Add BSim similarity proposals for review (never auto-accepted; default true).")
+					.choice("profile",
+						"auto (default: cross_arch when the languages differ), same_arch or cross_arch.",
 						"auto", "same_arch", "cross_arch")
 					.integer("wait_seconds", "Wait up to this long for the job (0-60, default 45).")
 					.build(),
@@ -85,7 +91,8 @@ public final class VtPipelineTools {
 					.string("session", "Session (default: the only open one).")
 					.choice("format", "markdown (default) or json.", "markdown", "json")
 					.integer("max_changed", "How many changed functions to detail (default 50).")
-					.bool("include_diffs", "Include each changed function's normalized decompiler diff (json only, default false).")
+					.bool("include_diffs",
+						"Include each changed function's normalized decompiler diff (json only, default false).")
 					.bool("include_thunks", "Count thunks too (default false).")
 					.integer("wait_seconds", "Wait up to this long for the job (0-60, default 45).")
 					.build(),
@@ -104,13 +111,19 @@ public final class VtPipelineTools {
 					.integer("wait_seconds", "Wait up to this long for the job (0-60, default 45).")
 					.build(),
 			ToolDef.Hints.READ_ONLY, args -> {
-				VTSessionDB s = args.has("session") || !(args.has("source") && args.has("destination"))
-						? VtTools.sessions(ctx).resolve(args.string("session", null)) : null;
-				Program[] p = s != null ? new Program[] { s.getSourceProgram(), s.getDestinationProgram() }
-						: programs(ctx, args);
-				Jobs.Job job = ctx.jobs().submit("vt_quality_report",
-					monitor -> QualityReport.build(p[0], p[1], s, monitor));
-				return ToolResult.json(ctx.jobs().await(job.id(), Math.clamp(args.integer("wait_seconds", 45), 0, 60)).describe());
+				VTSessionDB s =
+					args.has("session") || !(args.has("source") && args.has("destination"))
+							? VtTools.sessions(ctx).resolve(args.string("session", null))
+							: null;
+				Program[] p =
+					s != null ? new Program[] { s.getSourceProgram(), s.getDestinationProgram() }
+							: programs(ctx, args);
+				Jobs.Job job = ctx.jobs()
+						.submit("vt_quality_report",
+							monitor -> QualityReport.build(p[0], p[1], s, monitor));
+				return ToolResult.json(ctx.jobs()
+						.await(job.id(), Math.clamp(args.integer("wait_seconds", 45), 0, 60))
+						.describe());
 			}));
 
 		registry.register(new ToolDef("vt_port_types", "Port data types",
@@ -123,13 +136,17 @@ public final class VtPipelineTools {
 				"fields and source layouts that are not natural. Types that already exist in the " +
 				"destination are kept unless overwrite is set. Use dry_run to see the result first.",
 			Schema.object()
-					.string("session", "Session whose programs to use (default: the only open one).")
+					.string("session",
+						"Session whose programs to use (default: the only open one).")
 					.string("source", "Source program (instead of session).")
 					.string("destination", "Destination program (instead of session).")
-					.array("types", "Type names or full paths ('/fixture.pdb/fixture/Packet').", Map.of("type", "string"))
-					.string("category", "Instead of types: every composite, typedef and enum in this source category.")
+					.array("types", "Type names or full paths ('/fixture.pdb/fixture/Packet').",
+						Map.of("type", "string"))
+					.string("category",
+						"Instead of types: every composite, typedef and enum in this source category.")
 					.bool("recursive", "With category: include subcategories (default true).")
-					.bool("overwrite", "Replace types that already exist in the destination (destructive; default false).")
+					.bool("overwrite",
+						"Replace types that already exist in the destination (destructive; default false).")
 					.bool("dry_run", "Compute and report, then roll back (default false).")
 					.build(),
 			ToolDef.Hints.WRITE, args -> portTypes(ctx, args)));
@@ -142,7 +159,8 @@ public final class VtPipelineTools {
 				"{action: accept, matches: [\"<source>-><destination>\"]}. Paged.",
 			Schema.object()
 					.string("session", "Session (default: the only open one).")
-					.choice("side", "Which build's unmatched functions. Default destination (what is new).",
+					.choice("side",
+						"Which build's unmatched functions. Default destination (what is new).",
 						"destination", "source")
 					.integer("candidates", "Candidates per function (default 3, max 10).")
 					.paging(50)
@@ -151,7 +169,8 @@ public final class VtPipelineTools {
 				VTSessionDB s = VtTools.sessions(ctx).resolve(args.string("session", null));
 				boolean source = "source".equals(args.string("side", "destination"));
 				List<Map<String, Object>> rows = UnmatchedSuggestions.build(s, source,
-					Math.clamp(args.integer("candidates", 3), 1, 10), ghidra.util.task.TaskMonitor.DUMMY);
+					Math.clamp(args.integer("candidates", 3), 1, 10),
+					ghidra.util.task.TaskMonitor.DUMMY);
 				return ToolResult.json(banger.mcp.server.Page.of("unmatched", rows, args,
 					Map.of("side", source ? "source" : "destination"), 50));
 			}));
@@ -189,13 +208,19 @@ public final class VtPipelineTools {
 		catch (NumberFormatException e) {
 			throw new ToolException("min_reference_similarity must be a number.");
 		}
-		SymbolsFirstPipeline.Options opt = new SymbolsFirstPipeline.Options(args.bool("include_data", true),
-			minRef, Math.max(1, args.integer("min_implied_votes", 2)), args.bool("auto_accept", true),
-			args.bool("bsim", true), SymbolsFirstPipeline.Profile.parse(args.string("profile", "auto")));
+		SymbolsFirstPipeline.Options opt =
+			new SymbolsFirstPipeline.Options(args.bool("include_data", true),
+				minRef, Math.max(1, args.integer("min_implied_votes", 2)),
+				args.bool("auto_accept", true),
+				args.bool("bsim", true),
+				SymbolsFirstPipeline.Profile.parse(args.string("profile", "auto")));
 		VTSessionDB session = s;
-		Jobs.Job job = ctx.jobs().submit("vt_run_pipeline: " + s.getName(),
-			monitor -> new SymbolsFirstPipeline(session, opt).run(monitor));
-		return ToolResult.json(ctx.jobs().await(job.id(), Math.clamp(args.integer("wait_seconds", 45), 0, 60)).describe());
+		Jobs.Job job = ctx.jobs()
+				.submit("vt_run_pipeline: " + s.getName(),
+					monitor -> new SymbolsFirstPipeline(session, opt).run(monitor));
+		return ToolResult.json(ctx.jobs()
+				.await(job.id(), Math.clamp(args.integer("wait_seconds", 45), 0, 60))
+				.describe());
 	}
 
 	private static ToolResult diffReport(GhidraContext ctx, ToolArgs args) throws Exception {
@@ -214,7 +239,8 @@ public final class VtPipelineTools {
 			out.put("markdown", DiffReport.markdown(report));
 			return out;
 		});
-		Jobs.Job done = ctx.jobs().await(job.id(), Math.clamp(args.integer("wait_seconds", 45), 0, 60));
+		Jobs.Job done =
+			ctx.jobs().await(job.id(), Math.clamp(args.integer("wait_seconds", 45), 0, 60));
 		if (markdown && done.state() == Jobs.State.DONE && done.result() instanceof Map<?, ?> r) {
 			// Plain markdown reads better than JSON-escaped markdown.
 			return ToolResult.text(String.valueOf(r.get("markdown")));
@@ -241,7 +267,8 @@ public final class VtPipelineTools {
 			throw new ToolException("Pass types (names or paths) or a category.");
 		}
 		Program dst = p[1];
-		int tx = dst.startTransaction(Writes.TX_PREFIX + "port " + roots.size() + " types from " + p[0].getName());
+		int tx = dst.startTransaction(
+			Writes.TX_PREFIX + "port " + roots.size() + " types from " + p[0].getName());
 		boolean commit = false;
 		try {
 			Map<String, Object> out = new LinkedHashMap<>();

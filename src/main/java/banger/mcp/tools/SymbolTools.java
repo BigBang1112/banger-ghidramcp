@@ -53,8 +53,9 @@ public final class SymbolTools {
 			Match.args(Schema.object().program(), "symbol names")
 					.string("types", "Comma-separated symbol types to include: function, label, " +
 						"class, namespace, library, global_var. Default: all of these.")
-					.string("source", "Only symbols from this source: imported (PDB/DWARF/exports), " +
-						"analysis, user_defined, or default.")
+					.string("source",
+						"Only symbols from this source: imported (PDB/DWARF/exports), " +
+							"analysis, user_defined, or default.")
 					.bool("include_external", "Include external (imported) symbols. Default true.")
 					.paging(100)
 					.build(),
@@ -64,13 +65,15 @@ public final class SymbolTools {
 			"Everything known about one location: all symbols there (primary first), the " +
 				"containing function, the defined data, and the number of references to it.",
 			Schema.object().program().target("Symbol or address to look up").build(),
-			ToolDef.Hints.READ_ONLY, args -> getSymbol(ctx.program(args), args.requireString("target"))));
+			ToolDef.Hints.READ_ONLY,
+			args -> getSymbol(ctx.program(args), args.requireString("target"))));
 
 		registry.register(new ToolDef("list_namespaces", "List namespaces",
 			"Lists namespaces and classes (from PDB/DWARF or demangling) with member counts. " +
 				"Pass 'namespace' to list the direct members of one namespace or class instead. Paged.",
 			Match.args(Schema.object().program(), "qualified namespace names")
-					.string("namespace", "Qualified namespace or class whose members to list, e.g. 'fixture::Rectangle'.")
+					.string("namespace",
+						"Qualified namespace or class whose members to list, e.g. 'fixture::Rectangle'.")
 					.bool("classes_only", "Only list classes. Default false.")
 					.paging(100)
 					.build(),
@@ -92,7 +95,8 @@ public final class SymbolTools {
 			if (!types.contains(s.getSymbolType()) || (!includeExternal && s.isExternal())) {
 				continue;
 			}
-			if (source != null && !Fmt.source(s.getSource()).equals(source.toLowerCase(Locale.ROOT))) {
+			if (source != null &&
+				!Fmt.source(s.getSource()).equals(source.toLowerCase(Locale.ROOT))) {
 				continue;
 			}
 			if (match.test(s.getName()) || match.test(s.getName(true))) {
@@ -210,8 +214,10 @@ public final class SymbolTools {
 	}
 
 	private static ToolResult listMembers(Program p, SymbolTable st, String nsName, ToolArgs args) {
-		Symbol ns = Targets.findSymbols(p, nsName).stream()
-				.filter(s -> s.getObject() instanceof Namespace && s.getSymbolType() != SymbolType.FUNCTION)
+		Symbol ns = Targets.findSymbols(p, nsName)
+				.stream()
+				.filter(s -> s.getObject() instanceof Namespace &&
+					s.getSymbolType() != SymbolType.FUNCTION)
 				.findFirst()
 				.orElseThrow(() -> new ToolException("No namespace or class '" + nsName +
 					"'. Use list_namespaces without 'namespace' to see them."));
@@ -223,6 +229,7 @@ public final class SymbolTools {
 			}
 		}
 		rows.sort(Comparator.comparing(r -> (String) r.get("name")));
-		return ToolResult.json(Page.of("members", rows, args, Map.of("namespace", ns.getName(true))));
+		return ToolResult
+				.json(Page.of("members", rows, args, Map.of("namespace", ns.getName(true))));
 	}
 }

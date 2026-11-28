@@ -86,7 +86,8 @@ class ReadToolsIT {
 
 	@Test
 	void listFunctionsFiltersByNamespace() {
-		JsonObject r = obj("list_functions", Map.of("namespace", "fixture::Circle", "sort", "name"));
+		JsonObject r =
+			obj("list_functions", Map.of("namespace", "fixture::Circle", "sort", "name"));
 		List<String> fns = names(r.getAsJsonArray("functions"));
 		assertTrue(fns.contains("fixture::Circle::area"), fns.toString());
 		assertTrue(fns.contains("fixture::Circle::kind"), fns.toString());
@@ -102,7 +103,8 @@ class ReadToolsIT {
 		while (cursor != null) {
 			JsonObject page = obj("list_functions", Map.of("limit", 50, "cursor", cursor));
 			seen += page.getAsJsonArray("functions").size();
-			cursor = page.get("next_cursor").isJsonNull() ? null : page.get("next_cursor").getAsString();
+			cursor =
+				page.get("next_cursor").isJsonNull() ? null : page.get("next_cursor").getAsString();
 		}
 		assertEquals(total, seen);
 	}
@@ -135,17 +137,21 @@ class ReadToolsIT {
 		assertEquals(3, r.getAsJsonArray("parameters").size());
 		assertEquals("imported", r.get("signature_source").getAsString());
 		int line = lineOf("NOINLINE bool parse_packet");
-		assertTrue(r.get("source_location").getAsString().endsWith("fixture.cpp:" + line), r.toString());
-		assertTrue(names(r.getAsJsonObject("callers").getAsJsonArray("functions")).contains("main"));
+		assertTrue(r.get("source_location").getAsString().endsWith("fixture.cpp:" + line),
+			r.toString());
+		assertTrue(
+			names(r.getAsJsonObject("callers").getAsJsonArray("functions")).contains("main"));
 	}
 
 	@Test
 	void addressTargetsWork() {
-		String addr = obj("get_function", Map.of("target", "fixture::checksum")).get("address").getAsString();
+		String addr =
+			obj("get_function", Map.of("target", "fixture::checksum")).get("address").getAsString();
 		JsonObject byAddr = obj("get_function", Map.of("target", addr));
 		assertEquals("fixture::checksum", byAddr.get("name").getAsString());
 		String noPrefix = addr.substring(2);
-		assertEquals("fixture::checksum", obj("get_function", Map.of("target", noPrefix)).get("name").getAsString());
+		assertEquals("fixture::checksum",
+			obj("get_function", Map.of("target", noPrefix)).get("name").getAsString());
 	}
 
 	@Test
@@ -153,15 +159,19 @@ class ReadToolsIT {
 		String all = g.call("decompile", Map.of("target", "fixture::parse_packet"));
 		assertTrue(all.contains("0x42414e47"), all);
 		assertTrue(all.contains("->payload_length"), all);
-		String page = g.call("decompile", Map.of("target", "fixture::parse_packet", "max_lines", 10));
+		String page =
+			g.call("decompile", Map.of("target", "fixture::parse_packet", "max_lines", 10));
 		assertTrue(page.contains("next_cursor: 10"), page);
-		String withAddr = g.call("decompile", Map.of("target", "fixture::parse_packet", "with_addresses", true));
-		assertTrue(withAddr.contains("0x1400010d0") || withAddr.matches("(?s).*0x14000[0-9a-f]{4}\\s+\\|.*"), withAddr);
+		String withAddr =
+			g.call("decompile", Map.of("target", "fixture::parse_packet", "with_addresses", true));
+		assertTrue(withAddr.contains("0x1400010d0") ||
+			withAddr.matches("(?s).*0x14000[0-9a-f]{4}\\s+\\|.*"), withAddr);
 	}
 
 	@Test
 	void disassembleListsTheFunction() {
-		String text = g.call("disassemble", Map.of("target", "fixture::checksum", "include_bytes", true));
+		String text =
+			g.call("disassemble", Map.of("target", "fixture::checksum", "include_bytes", true));
 		assertTrue(text.contains("fixture::checksum:"), text);
 		assertTrue(text.contains("RET"), text);
 	}
@@ -170,10 +180,12 @@ class ReadToolsIT {
 	void xrefsToGlobalAndFromFunction() {
 		JsonObject to = obj("xrefs", Map.of("target", "fixture::g_counter"));
 		List<String> from = new ArrayList<>();
-		to.getAsJsonArray("references").forEach(e -> from.add(e.getAsJsonObject().get("from_function").getAsString()));
+		to.getAsJsonArray("references")
+				.forEach(e -> from.add(e.getAsJsonObject().get("from_function").getAsString()));
 		assertTrue(from.contains("fixture::parse_packet"), from.toString());
 
-		JsonObject out = obj("xrefs", Map.of("target", "fixture::parse_packet", "direction", "from"));
+		JsonObject out =
+			obj("xrefs", Map.of("target", "fixture::parse_packet", "direction", "from"));
 		String s = out.toString();
 		assertTrue(s.contains("strncpy") && s.contains("fixture::g_counter"), s);
 	}
@@ -183,7 +195,8 @@ class ReadToolsIT {
 		JsonObject r = obj("call_graph", Map.of("target", "main", "depth", 2));
 		List<String> nodes = names(r.getAsJsonArray("nodes"));
 		assertTrue(nodes.contains("fixture::parse_packet"), nodes.toString());
-		assertTrue(nodes.contains("fixture::`anonymous_namespace'::hidden_helper"), nodes.toString());
+		assertTrue(nodes.contains("fixture::`anonymous_namespace'::hidden_helper"),
+			nodes.toString());
 	}
 
 	@Test
@@ -202,7 +215,9 @@ class ReadToolsIT {
 	void namespacesAndClasses() {
 		JsonObject r = obj("list_namespaces", Map.of("query", "fixture", "classes_only", true));
 		List<String> classes = names(r.getAsJsonArray("namespaces"));
-		assertTrue(classes.containsAll(List.of("fixture::Circle", "fixture::Rectangle", "fixture::Shape")), classes.toString());
+		assertTrue(
+			classes.containsAll(List.of("fixture::Circle", "fixture::Rectangle", "fixture::Shape")),
+			classes.toString());
 
 		JsonObject members = obj("list_namespaces", Map.of("namespace", "fixture::Rectangle"));
 		assertTrue(names(members.getAsJsonArray("members")).contains("fixture::Rectangle::area"));
@@ -215,7 +230,8 @@ class ReadToolsIT {
 		assertTrue(def.contains("/* 0x0018 */ int payload_length"), def);
 		JsonObject found = obj("search_types", Map.of("query", "Color", "kind", "enum"));
 		assertEquals(1, found.get("total").getAsInt(), found.toString());
-		String en = g.call("get_type", Map.of("name", found.getAsJsonArray("types").get(0).getAsJsonObject().get("path").getAsString()));
+		String en = g.call("get_type", Map.of("name",
+			found.getAsJsonArray("types").get(0).getAsJsonObject().get("path").getAsString()));
 		assertTrue(en.contains("Blue = 0x4"), en);
 	}
 
@@ -224,7 +240,8 @@ class ReadToolsIT {
 		JsonObject r = obj("search_strings", Map.of("query", "bad magic"));
 		JsonObject s = r.getAsJsonArray("strings").get(0).getAsJsonObject();
 		assertEquals("parse_packet: bad magic", s.get("value").getAsString());
-		assertEquals("fixture::parse_packet", s.getAsJsonArray("referenced_by").get(0).getAsString());
+		assertEquals("fixture::parse_packet",
+			s.getAsJsonArray("referenced_by").get(0).getAsString());
 	}
 
 	@Test
@@ -236,7 +253,8 @@ class ReadToolsIT {
 
 	@Test
 	void concurrentDecompilesShareThePool() throws Exception {
-		JsonArray fns = obj("list_functions", Map.of("namespace", "fixture", "limit", 1000)).getAsJsonArray("functions");
+		JsonArray fns = obj("list_functions", Map.of("namespace", "fixture", "limit", 1000))
+				.getAsJsonArray("functions");
 		List<String> targets = new ArrayList<>();
 		fns.forEach(e -> targets.add(e.getAsJsonObject().get("address").getAsString()));
 		var pool = java.util.concurrent.Executors.newFixedThreadPool(8);

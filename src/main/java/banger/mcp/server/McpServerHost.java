@@ -82,7 +82,8 @@ public final class McpServerHost {
 		ServletContextHandler context = new ServletContextHandler();
 		context.setContextPath("/");
 		ServletHolder holder =
-			new ServletHolder("mcp", new ProtocolRouter(modern.servlet(), legacy.servlet(), bearerToken));
+			new ServletHolder("mcp",
+				new ProtocolRouter(modern.servlet(), legacy.servlet(), bearerToken));
 		holder.setAsyncSupported(true);
 		context.addServlet(holder, ENDPOINT);
 		server.setHandler(context);

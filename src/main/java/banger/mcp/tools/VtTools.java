@@ -50,11 +50,11 @@ import ghidra.feature.vt.api.markuptype.PreCommentMarkupType;
 import ghidra.feature.vt.api.markuptype.RepeatableCommentMarkupType;
 import ghidra.feature.vt.api.markuptype.VTMarkupType;
 import ghidra.feature.vt.api.util.VTOptions;
-import ghidra.feature.vt.gui.util.VTOptionDefines;
 import ghidra.feature.vt.gui.util.VTMatchApplyChoices;
-import ghidra.framework.options.ToolOptions;
+import ghidra.feature.vt.gui.util.VTOptionDefines;
 import ghidra.framework.model.DomainFile;
 import ghidra.framework.options.OptionType;
+import ghidra.framework.options.ToolOptions;
 import ghidra.program.model.address.Address;
 import ghidra.program.model.address.AddressSet;
 import ghidra.program.model.listing.Data;
@@ -80,7 +80,8 @@ public final class VtTools {
 	}
 
 	private static Schema session(Schema s) {
-		return s.string("session", "Version tracking session (project path or name). Defaults to the only open session.");
+		return s.string("session",
+			"Version tracking session (project path or name). Defaults to the only open session.");
 	}
 
 	private static Schema matchSelection(Schema s) {
@@ -112,7 +113,8 @@ public final class VtTools {
 			"Opens a session from the project if needed, and returns its source, destination, " +
 				"match sets (one per correlator run) and association counts by status.",
 			session(Schema.object()).build(),
-			ToolDef.Hints.READ_ONLY, args -> ToolResult.json(info(sessions(ctx).resolve(args.string("session", null))))));
+			ToolDef.Hints.READ_ONLY,
+			args -> ToolResult.json(info(sessions(ctx).resolve(args.string("session", null))))));
 
 		registry.register(new ToolDef("vt_list_correlators", "List correlators",
 			"Available match algorithms with their options. Typical order for symbolized builds: " +
@@ -125,9 +127,12 @@ public final class VtTools {
 				"new match set. By default functions and data already in accepted matches are " +
 				"skipped. Returns a job_id; pass wait_seconds to wait for the result.",
 			session(Schema.object())
-					.string("correlator", "Correlator name from vt_list_correlators (case-insensitive; a unique substring works).")
-					.anyObject("options", "Correlator options to override, by name, e.g. {\"Minimum Function Size\": 10}.")
-					.bool("exclude_accepted", "Skip functions/data already accepted (default true).")
+					.string("correlator",
+						"Correlator name from vt_list_correlators (case-insensitive; a unique substring works).")
+					.anyObject("options",
+						"Correlator options to override, by name, e.g. {\"Minimum Function Size\": 10}.")
+					.bool("exclude_accepted",
+						"Skip functions/data already accepted (default true).")
 					.integer("wait_seconds", "Wait up to this long for the job (0-60, default 30).")
 					.required("correlator")
 					.build(),
@@ -139,8 +144,10 @@ public final class VtTools {
 				"scores, or a name substring. Match ids 'source->destination' are used by the " +
 				"other vt_ tools. Paged.",
 			filters(session(Schema.object()))
-					.choice("sort", "Default similarity (highest first).", "similarity", "confidence", "source_address")
-					.bool("unique", "One row per source/destination pair, keeping the best-scored correlator (default false).")
+					.choice("sort", "Default similarity (highest first).", "similarity",
+						"confidence", "source_address")
+					.bool("unique",
+						"One row per source/destination pair, keeping the best-scored correlator (default false).")
 					.paging(100)
 					.build(),
 			ToolDef.Hints.READ_ONLY, args -> matches(ctx, args)));
@@ -186,18 +193,21 @@ public final class VtTools {
 					.string("markup", "Comma-separated kinds: function_name, function_signature, " +
 						"plate_comment, pre_comment, eol_comment, post_comment, repeatable_comment, " +
 						"comments (all five), labels, data_type, or all. Default: all.")
-					.choice("mode", "How to combine with what the destination already has. Default " +
-						"replace_default_only for names/labels (keep real names already there), " +
-						"add for comments, replace for signatures and types.",
+					.choice("mode",
+						"How to combine with what the destination already has. Default " +
+							"replace_default_only for names/labels (keep real names already there), " +
+							"add for comments, replace for signatures and types.",
 						"default", "replace", "replace_default_only", "add")
-					.bool("use_source_namespace", "Move renamed functions into the source's namespace (default true).")
+					.bool("use_source_namespace",
+						"Move renamed functions into the source's namespace (default true).")
 					.build(),
 			ToolDef.Hints.WRITE, args -> applyMarkup(ctx, args)));
 
 		registry.register(new ToolDef("vt_save_session", "Save VT session",
 			"Saves the session and its destination program (which holds applied markup).",
 			session(Schema.object()).build(),
-			ToolDef.Hints.WRITE, args -> saveSession(sessions(ctx).resolve(args.string("session", null)))));
+			ToolDef.Hints.WRITE,
+			args -> saveSession(sessions(ctx).resolve(args.string("session", null)))));
 	}
 
 	// -------------------------------------------------------------------------------------------
@@ -235,7 +245,8 @@ public final class VtTools {
 		out.put("destination", s.getDestinationProgram().getDomainFile().getPathname());
 		List<Map<String, Object>> sets = new ArrayList<>();
 		for (VTMatchSet ms : s.getMatchSets()) {
-			if (ms.getMatchCount() == 0 && (ms == s.getManualMatchSet() || ms == s.getImpliedMatchSet())) {
+			if (ms.getMatchCount() == 0 &&
+				(ms == s.getManualMatchSet() || ms == s.getImpliedMatchSet())) {
 				continue;
 			}
 			Map<String, Object> m = new LinkedHashMap<>();
@@ -252,14 +263,16 @@ public final class VtTools {
 		int acceptedFunctions = 0;
 		for (VTAssociation a : s.getAssociationManager().getAssociations()) {
 			byStatus.merge(a.getStatus().name().toLowerCase(Locale.ROOT), 1, Integer::sum);
-			if (a.getStatus() == VTAssociationStatus.ACCEPTED && a.getType() == VTAssociationType.FUNCTION) {
+			if (a.getStatus() == VTAssociationStatus.ACCEPTED &&
+				a.getType() == VTAssociationType.FUNCTION) {
 				acceptedFunctions++;
 			}
 		}
 		out.put("associations", byStatus);
 		out.put("accepted_functions", acceptedFunctions);
 		out.put("source_functions", s.getSourceProgram().getFunctionManager().getFunctionCount());
-		out.put("destination_functions", s.getDestinationProgram().getFunctionManager().getFunctionCount());
+		out.put("destination_functions",
+			s.getDestinationProgram().getFunctionManager().getFunctionCount());
 		return out;
 	}
 
@@ -281,7 +294,8 @@ public final class VtTools {
 	// correlators
 
 	private static List<VTProgramCorrelatorFactory> factories() {
-		List<VTProgramCorrelatorFactory> list = new ArrayList<>(ClassSearcher.getInstances(VTProgramCorrelatorFactory.class));
+		List<VTProgramCorrelatorFactory> list =
+			new ArrayList<>(ClassSearcher.getInstances(VTProgramCorrelatorFactory.class));
 		list.sort(Comparator.comparingInt(VTProgramCorrelatorFactory::getPriority)
 				.thenComparing(VTProgramCorrelatorFactory::getName));
 		return list;
@@ -321,9 +335,11 @@ public final class VtTools {
 		if (hits.size() == 1) {
 			return hits.get(0);
 		}
-		throw new ToolException((hits.isEmpty() ? "No correlator '" : "Ambiguous correlator '") + name +
-			"'. Choose one of: " + String.join(", ", (hits.isEmpty() ? all : hits).stream()
-					.map(VTProgramCorrelatorFactory::getName).toList()));
+		throw new ToolException(
+			(hits.isEmpty() ? "No correlator '" : "Ambiguous correlator '") + name +
+				"'. Choose one of: " + String.join(", ", (hits.isEmpty() ? all : hits).stream()
+						.map(VTProgramCorrelatorFactory::getName)
+						.toList()));
 	}
 
 	@SuppressWarnings("unchecked")
@@ -351,7 +367,8 @@ public final class VtTools {
 				r.put("correlator", f.getName());
 				r.put("match_set_id", ms.getID());
 				r.put("matches", ms.getMatchCount());
-				r.put("next", "List them with vt_matches {\"correlator\": \"" + f.getName() + "\"}.");
+				r.put("next",
+					"List them with vt_matches {\"correlator\": \"" + f.getName() + "\"}.");
 				return r;
 			});
 		});
@@ -363,7 +380,8 @@ public final class VtTools {
 		for (Map.Entry<String, Object> e : overrides.entrySet()) {
 			String n = e.getKey();
 			if (!opts.contains(n)) {
-				throw new ToolException("Unknown option '" + n + "'. Options: " + String.join(", ", opts.getOptionNames()));
+				throw new ToolException("Unknown option '" + n + "'. Options: " +
+					String.join(", ", opts.getOptionNames()));
 			}
 			OptionType t = opts.getType(n);
 			String v = String.valueOf(e.getValue());
@@ -375,7 +393,8 @@ public final class VtTools {
 					case FLOAT_TYPE -> opts.setFloat(n, Float.parseFloat(v));
 					case BOOLEAN_TYPE -> opts.setBoolean(n, Boolean.parseBoolean(v));
 					case STRING_TYPE -> opts.setString(n, v);
-					default -> throw new ToolException("Option '" + n + "' has type " + t + ", which cannot be set over MCP.");
+					default -> throw new ToolException(
+						"Option '" + n + "' has type " + t + ", which cannot be set over MCP.");
 				}
 			}
 			catch (NumberFormatException ex) {
@@ -415,7 +434,8 @@ public final class VtTools {
 	// matches
 
 	private static Schema filters(Schema s) {
-		return s.choice("status", "Only matches whose association has this status.", "available", "accepted", "rejected", "blocked")
+		return s.choice("status", "Only matches whose association has this status.", "available",
+			"accepted", "rejected", "blocked")
 				.choice("type", "Only function or data matches.", "function", "data")
 				.string("correlator", "Only matches from this correlator (name substring).")
 				.string("min_similarity", "Minimum similarity score (0-1, e.g. 0.9).")
@@ -424,8 +444,7 @@ public final class VtTools {
 	}
 
 	/** A match as listed by vt_matches, with the predicate inputs precomputed. */
-	private record Row(VTMatch match, String sourceName, String destName) {
-	}
+	private record Row(VTMatch match, String sourceName, String destName) {}
 
 	private static List<Row> select(VTSessionDB s, Map<String, Object> filter) {
 		ToolArgs f = new ToolArgs(filter);
@@ -442,7 +461,8 @@ public final class VtTools {
 		List<Row> rows = new ArrayList<>();
 		for (VTMatchSet ms : s.getMatchSets()) {
 			String cname = ms.getProgramCorrelatorInfo().getName();
-			if (corr != null && !cname.toLowerCase(Locale.ROOT).contains(corr.toLowerCase(Locale.ROOT))) {
+			if (corr != null &&
+				!cname.toLowerCase(Locale.ROOT).contains(corr.toLowerCase(Locale.ROOT))) {
 				continue;
 			}
 			for (VTMatch m : ms.getMatches()) {
@@ -453,7 +473,8 @@ public final class VtTools {
 				if (type != null && !a.getType().name().equalsIgnoreCase(type)) {
 					continue;
 				}
-				if (score(m.getSimilarityScore()) < minSim || score(m.getConfidenceScore()) < minConf) {
+				if (score(m.getSimilarityScore()) < minSim ||
+					score(m.getConfidenceScore()) < minConf) {
 					continue;
 				}
 				String sn = name(src, a.getSourceAddress());
@@ -500,9 +521,12 @@ public final class VtTools {
 		List<Row> rows = select(s, args.asMap());
 		String sort = args.string("sort", "similarity");
 		Comparator<Row> cmp = switch (sort) {
-			case "confidence" -> Comparator.comparingDouble((Row r) -> score(r.match().getConfidenceScore())).reversed();
+			case "confidence" -> Comparator
+					.comparingDouble((Row r) -> score(r.match().getConfidenceScore()))
+					.reversed();
 			case "source_address" -> Comparator.comparing((Row r) -> r.match().getSourceAddress());
-			default -> Comparator.comparingDouble((Row r) -> score(r.match().getSimilarityScore())).reversed();
+			default -> Comparator.comparingDouble((Row r) -> score(r.match().getSimilarityScore()))
+					.reversed();
 		};
 		rows.sort(cmp.thenComparing(r -> r.match().getSourceAddress()));
 		if (args.bool("unique", false)) {
@@ -531,7 +555,8 @@ public final class VtTools {
 			}
 			out.add(row);
 		}
-		return ToolResult.json(Page.of("matches", out, args, Map.of("session", s.getDomainFile().getPathname())));
+		return ToolResult.json(
+			Page.of("matches", out, args, Map.of("session", s.getDomainFile().getPathname())));
 	}
 
 	private static double round(double v) {
@@ -549,7 +574,9 @@ public final class VtTools {
 	private static VTAssociation association(VTSessionDB s, String matchId, boolean createManual) {
 		String[] parts = matchId.split("->");
 		if (parts.length != 2) {
-			throw new ToolException("Match ids look like '0x140001080->0x140001080' (source->destination), got '" + matchId + "'.");
+			throw new ToolException(
+				"Match ids look like '0x140001080->0x140001080' (source->destination), got '" +
+					matchId + "'.");
 		}
 		Address sa = Targets.parseAddress(s.getSourceProgram(), parts[0].trim());
 		Address da = Targets.parseAddress(s.getDestinationProgram(), parts[1].trim());
@@ -561,8 +588,9 @@ public final class VtTools {
 			a = manualMatch(s, sa, da);
 		}
 		if (a == null) {
-			throw new ToolException("No match " + matchId + " in this session. Use vt_matches to list them, " +
-				"or accept it with vt_set_status to create it as a manual match.");
+			throw new ToolException(
+				"No match " + matchId + " in this session. Use vt_matches to list them, " +
+					"or accept it with vt_set_status to create it as a manual match.");
 		}
 		return a;
 	}
@@ -571,7 +599,8 @@ public final class VtTools {
 	private static VTAssociation manualMatch(VTSessionDB s, Address sa, Address da) {
 		Program src = s.getSourceProgram();
 		Program dst = s.getDestinationProgram();
-		ghidra.feature.vt.api.main.VTMatchInfo info = new ghidra.feature.vt.api.main.VTMatchInfo(s.getManualMatchSet());
+		ghidra.feature.vt.api.main.VTMatchInfo info =
+			new ghidra.feature.vt.api.main.VTMatchInfo(s.getManualMatchSet());
 		Function sf = src.getFunctionManager().getFunctionAt(sa);
 		Function df = dst.getFunctionManager().getFunctionAt(da);
 		if (sf != null && df != null) {
@@ -583,8 +612,9 @@ public final class VtTools {
 			Data sd = src.getListing().getDataAt(sa);
 			Data dd = dst.getListing().getDataAt(da);
 			if (sd == null || dd == null) {
-				throw new ToolException("A manual match needs two function entry points or two defined data items; " +
-					Fmt.addr(sa) + " and " + Fmt.addr(da) + " are neither.");
+				throw new ToolException(
+					"A manual match needs two function entry points or two defined data items; " +
+						Fmt.addr(sa) + " and " + Fmt.addr(da) + " are neither.");
 			}
 			info.setAssociationType(VTAssociationType.DATA);
 			info.setSourceLength(sd.getLength());
@@ -642,7 +672,8 @@ public final class VtTools {
 			if (sf != null && df != null) {
 				out.put("source_signature", sf.getPrototypeString(false, false));
 				out.put("destination_signature", df.getPrototypeString(false, false));
-				out.put("size", sf.getBody().getNumAddresses() + "/" + df.getBody().getNumAddresses());
+				out.put("size",
+					sf.getBody().getNumAddresses() + "/" + df.getBody().getNumAddresses());
 				Decompiled ds = ctx.decompilers().decompile(sf, 60);
 				Decompiled dd = ctx.decompilers().decompile(df, 60);
 				// A rename is not a code change: diff the source as if it had the destination's name.
@@ -650,9 +681,11 @@ public final class VtTools {
 				if (!sf.getName().equals(df.getName())) {
 					out.put("renamed", true);
 					java.util.regex.Pattern own = java.util.regex.Pattern.compile(
-						"(?<![A-Za-z0-9_])" + java.util.regex.Pattern.quote(sf.getName()) + "(?![A-Za-z0-9_])");
+						"(?<![A-Za-z0-9_])" + java.util.regex.Pattern.quote(sf.getName()) +
+							"(?![A-Za-z0-9_])");
 					String replacement = java.util.regex.Matcher.quoteReplacement(df.getName());
-					srcLines = srcLines.stream().map(l -> own.matcher(l).replaceAll(replacement)).toList();
+					srcLines =
+						srcLines.stream().map(l -> own.matcher(l).replaceAll(replacement)).toList();
 				}
 				LineDiff.Result diff = LineDiff.diff(srcLines, dd.lines(),
 					"source " + Fmt.qualified(sf), "destination " + Fmt.qualified(df),
@@ -668,8 +701,14 @@ public final class VtTools {
 		else {
 			Data sd = src.getListing().getDataAt(a.getSourceAddress());
 			Data dd = dst.getListing().getDataAt(a.getDestinationAddress());
-			out.put("source_data", sd == null ? null : sd.getDataType().getDisplayName() + " = " + Fmt.clip(sd.getDefaultValueRepresentation(), 200));
-			out.put("destination_data", dd == null ? null : dd.getDataType().getDisplayName() + " = " + Fmt.clip(dd.getDefaultValueRepresentation(), 200));
+			out.put("source_data",
+				sd == null ? null
+						: sd.getDataType().getDisplayName() + " = " +
+							Fmt.clip(sd.getDefaultValueRepresentation(), 200));
+			out.put("destination_data",
+				dd == null ? null
+						: dd.getDataType().getDisplayName() + " = " +
+							Fmt.clip(dd.getDefaultValueRepresentation(), 200));
 		}
 
 		List<Map<String, Object>> markup = new ArrayList<>();
@@ -677,7 +716,8 @@ public final class VtTools {
 			Map<String, Object> mi = new LinkedHashMap<>();
 			mi.put("kind", kindName(item.getMarkupType()));
 			mi.put("status", item.getStatus().getDescription());
-			mi.put("source_value", item.getSourceValue() == null ? null : Fmt.clip(item.getSourceValue().getDisplayString(), 200));
+			mi.put("source_value", item.getSourceValue() == null ? null
+					: Fmt.clip(item.getSourceValue().getDisplayString(), 200));
 			mi.put("destination_value", item.getCurrentDestinationValue() == null ? null
 					: Fmt.clip(item.getCurrentDestinationValue().getDisplayString(), 200));
 			markup.add(mi);
@@ -690,11 +730,13 @@ public final class VtTools {
 	// status changes and markup
 
 	@SuppressWarnings("unchecked")
-	private static List<VTAssociation> chosen(VTSessionDB s, ToolArgs args, boolean defaultAllAccepted) {
+	private static List<VTAssociation> chosen(VTSessionDB s, ToolArgs args,
+			boolean defaultAllAccepted) {
 		return chosen(s, args, defaultAllAccepted, false);
 	}
 
-	private static List<VTAssociation> chosen(VTSessionDB s, ToolArgs args, boolean defaultAllAccepted,
+	private static List<VTAssociation> chosen(VTSessionDB s, ToolArgs args,
+			boolean defaultAllAccepted,
 			boolean createManual) {
 		Object ids = args.asMap().get("matches");
 		Object filter = args.asMap().get("filter");
@@ -720,7 +762,8 @@ public final class VtTools {
 			throw new ToolException("Pass 'matches' (ids from vt_matches) or 'filter'.");
 		}
 		if (out.size() > MAX_BULK) {
-			throw new ToolException("Selection has " + out.size() + " matches; narrow it below " + MAX_BULK + ".");
+			throw new ToolException(
+				"Selection has " + out.size() + " matches; narrow it below " + MAX_BULK + ".");
 		}
 		return new ArrayList<>(out);
 	}
@@ -768,8 +811,10 @@ public final class VtTools {
 		KINDS.put("repeatable_comment", List.of(RepeatableCommentMarkupType.INSTANCE));
 		KINDS.put("labels", List.of(LabelMarkupType.INSTANCE));
 		KINDS.put("data_type", List.of(DataTypeMarkupType.INSTANCE));
-		KINDS.put("comments", List.of(PlateCommentMarkupType.INSTANCE, PreCommentMarkupType.INSTANCE,
-			EolCommentMarkupType.INSTANCE, PostCommentMarkupType.INSTANCE, RepeatableCommentMarkupType.INSTANCE));
+		KINDS.put("comments",
+			List.of(PlateCommentMarkupType.INSTANCE, PreCommentMarkupType.INSTANCE,
+				EolCommentMarkupType.INSTANCE, PostCommentMarkupType.INSTANCE,
+				RepeatableCommentMarkupType.INSTANCE));
 	}
 
 	private static String kindName(VTMarkupType t) {
@@ -790,7 +835,8 @@ public final class VtTools {
 		for (String k : csv.split(",")) {
 			List<VTMarkupType> t = KINDS.get(k.trim().toLowerCase(Locale.ROOT));
 			if (t == null) {
-				throw new ToolException("Unknown markup kind '" + k.trim() + "'. Use: " + String.join(", ", KINDS.keySet()) + ", all.");
+				throw new ToolException("Unknown markup kind '" + k.trim() + "'. Use: " +
+					String.join(", ", KINDS.keySet()) + ", all.");
 			}
 			out.addAll(t);
 		}
@@ -830,14 +876,17 @@ public final class VtTools {
 	 * {@code __fastcall} means nothing on x86, so across architectures the destination keeps
 	 * its own.
 	 */
-	static ToolOptions applyOptions(VTMarkupType t, VTMarkupItemApplyActionType act, boolean sourceNamespace) {
+	static ToolOptions applyOptions(VTMarkupType t, VTMarkupItemApplyActionType act,
+			boolean sourceNamespace) {
 		ToolOptions opts = new ToolOptions("BangerMCP VT apply");
-		ghidra.framework.options.Options returned = t.convertOptionsToForceApplyOfMarkupItem(act, opts);
+		ghidra.framework.options.Options returned =
+			t.convertOptionsToForceApplyOfMarkupItem(act, opts);
 		if (opts.getOptionNames().isEmpty() && returned instanceof ToolOptions copy) {
 			opts = copy; // the type changed a copy, not its argument
 		}
 		opts.setBoolean(VTOptionDefines.USE_NAMESPACE_FUNCTIONS, sourceNamespace);
-		opts.setEnum(VTOptionDefines.CALLING_CONVENTION, VTMatchApplyChoices.CallingConventionChoices.SAME_LANGUAGE);
+		opts.setEnum(VTOptionDefines.CALLING_CONVENTION,
+			VTMatchApplyChoices.CallingConventionChoices.SAME_LANGUAGE);
 		return opts;
 	}
 
@@ -851,13 +900,16 @@ public final class VtTools {
 		List<Map<String, Object>> problems = new ArrayList<>();
 		int[] counts = { 0, 0, 0 }; // accepted now, skipped items, matches touched
 		// Across architectures, signatures and data types go through the type porter.
-		CrossArchMarkup cross = Preflight.isCrossArchitecture(s.getSourceProgram(), s.getDestinationProgram())
-				? new CrossArchMarkup(s.getSourceProgram(), s.getDestinationProgram()) : null;
+		CrossArchMarkup cross =
+			Preflight.isCrossArchitecture(s.getSourceProgram(), s.getDestinationProgram())
+					? new CrossArchMarkup(s.getSourceProgram(), s.getDestinationProgram())
+					: null;
 		Writes.run(s, "apply markup to " + sel.size() + " matches", () -> {
 			for (VTAssociation a : sel) {
 				VTAssociationStatus st = a.getStatus();
 				if (st == VTAssociationStatus.REJECTED || st == VTAssociationStatus.BLOCKED) {
-					problems.add(Map.of("match", id(a), "reason", "match is " + st.name().toLowerCase(Locale.ROOT)));
+					problems.add(Map.of("match", id(a), "reason",
+						"match is " + st.name().toLowerCase(Locale.ROOT)));
 					continue;
 				}
 				if (st == VTAssociationStatus.AVAILABLE) {
@@ -866,7 +918,8 @@ public final class VtTools {
 						counts[0]++;
 					}
 					catch (Exception e) {
-						problems.add(Map.of("match", id(a), "reason", "cannot accept: " + e.getMessage()));
+						problems.add(
+							Map.of("match", id(a), "reason", "cannot accept: " + e.getMessage()));
 						continue;
 					}
 				}
@@ -884,13 +937,15 @@ public final class VtTools {
 					VTMarkupItemApplyActionType act = action(mode, t);
 					if (!item.supportsApplyAction(act)) {
 						act = item.supportsApplyAction(VTMarkupItemApplyActionType.REPLACE)
-								? VTMarkupItemApplyActionType.REPLACE : null;
+								? VTMarkupItemApplyActionType.REPLACE
+								: null;
 					}
 					if (act == null) {
 						counts[1]++;
 						continue;
 					}
-					if (cross != null && (t == FunctionSignatureMarkupType.INSTANCE || t == DataTypeMarkupType.INSTANCE)) {
+					if (cross != null && (t == FunctionSignatureMarkupType.INSTANCE ||
+						t == DataTypeMarkupType.INSTANCE)) {
 						try {
 							if (t == FunctionSignatureMarkupType.INSTANCE) {
 								cross.signature(a);
@@ -901,7 +956,8 @@ public final class VtTools {
 							applied.merge(kindName(t), 1, Integer::sum);
 						}
 						catch (Exception e) {
-							problems.add(Map.of("match", id(a), "kind", kindName(t), "reason", String.valueOf(e.getMessage())));
+							problems.add(Map.of("match", id(a), "kind", kindName(t), "reason",
+								String.valueOf(e.getMessage())));
 						}
 						continue;
 					}
@@ -915,7 +971,8 @@ public final class VtTools {
 						}
 					}
 					catch (Exception e) {
-						problems.add(Map.of("match", id(a), "kind", kindName(t), "reason", String.valueOf(e.getMessage())));
+						problems.add(Map.of("match", id(a), "kind", kindName(t), "reason",
+							String.valueOf(e.getMessage())));
 					}
 				}
 			}

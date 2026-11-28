@@ -14,9 +14,9 @@ import ghidra.app.plugin.match.ExactInstructionsFunctionHasher;
 import ghidra.app.plugin.match.ExactMnemonicsFunctionHasher;
 import ghidra.app.plugin.match.FunctionHasher;
 import ghidra.app.plugin.match.MatchData;
-import ghidra.app.plugin.match.MatchedData;
 import ghidra.app.plugin.match.MatchFunctions;
 import ghidra.app.plugin.match.MatchFunctions.MatchedFunctions;
+import ghidra.app.plugin.match.MatchedData;
 import ghidra.feature.vt.api.db.VTSessionDB;
 import ghidra.feature.vt.api.main.VTAssociation;
 import ghidra.feature.vt.api.main.VTAssociationStatus;
@@ -41,15 +41,16 @@ import ghidra.util.task.TaskMonitor;
 public final class QualityReport {
 
 	/** Pairs both sides agree on by unique normalized name. */
-	record Truth(Map<Address, Address> fwd, Map<Address, Address> inv) {
-	}
+	record Truth(Map<Address, Address> fwd, Map<Address, Address> inv) {}
 
-	private static final String[] BUCKETS = { "tiny (<16 bytes)", "small (16-63)", "medium (64-255)", "large (256+)" };
+	private static final String[] BUCKETS =
+		{ "tiny (<16 bytes)", "small (16-63)", "medium (64-255)", "large (256+)" };
 
 	private QualityReport() {
 	}
 
-	public static Map<String, Object> build(Program src, Program dst, VTSessionDB session, TaskMonitor monitor)
+	public static Map<String, Object> build(Program src, Program dst, VTSessionDB session,
+			TaskMonitor monitor)
 			throws CancelledException {
 		monitor.setMessage("Building name ground truth");
 		Truth ft = truth(functionNames(src, monitor), functionNames(dst, monitor));
@@ -66,7 +67,8 @@ public final class QualityReport {
 			FunctionHasher hasher = (FunctionHasher) h[1];
 			List<MatchedFunctions> matches;
 			synchronized (hasher) { // Ghidra's hasher singletons share one digest
-				matches = MatchFunctions.matchFunctions(src, sa, dst, da, 1, true, false, hasher, monitor);
+				matches = MatchFunctions.matchFunctions(src, sa, dst, da, 1, true, false, hasher,
+					monitor);
 			}
 			Score score = new Score(ft);
 			for (MatchedFunctions m : matches) {
@@ -82,9 +84,11 @@ public final class QualityReport {
 		}
 		monitor.setMessage("Replaying exact_data");
 		Score data = new Score(dt);
-		for (MatchedData m : MatchData.matchData(src, sa, dst, da, 4, 1 << 16, 1, true, true, false, monitor)) {
+		for (MatchedData m : MatchData.matchData(src, sa, dst, da, 4, 1 << 16, 1, true, true, false,
+			monitor)) {
 			Data a = src.getListing().getDataAt(m.getADataAddress());
-			data.add(m.getADataAddress(), m.getBDataAddress(), bucket(a == null ? 0 : a.getLength()));
+			data.add(m.getADataAddress(), m.getBDataAddress(),
+				bucket(a == null ? 0 : a.getLength()));
 		}
 		evidence.put("exact_data", data.toMap());
 
@@ -163,7 +167,8 @@ public final class QualityReport {
 
 	// -------------------------------------------------------------------------------------------
 
-	private static Map<String, List<Address>> functionNames(Program p, TaskMonitor monitor) throws CancelledException {
+	private static Map<String, List<Address>> functionNames(Program p, TaskMonitor monitor)
+			throws CancelledException {
 		NameNormalizer n = NameNormalizer.get();
 		Map<String, List<Address>> m = new HashMap<>();
 		for (Function f : p.getFunctionManager().getFunctions(true)) {
@@ -177,7 +182,8 @@ public final class QualityReport {
 		return m;
 	}
 
-	private static Map<String, List<Address>> dataNames(Program p, TaskMonitor monitor) throws CancelledException {
+	private static Map<String, List<Address>> dataNames(Program p, TaskMonitor monitor)
+			throws CancelledException {
 		NameNormalizer n = NameNormalizer.get();
 		Map<String, List<Address>> m = new HashMap<>();
 		DataIterator it = p.getListing().getDefinedData(true);
@@ -226,7 +232,8 @@ public final class QualityReport {
 		int agree = 0, unverifiable = 0;
 		List<Map<String, Object>> contradictions = new ArrayList<>();
 		for (VTAssociation a : s.getAssociationManager().getAssociations()) {
-			if (a.getStatus() != VTAssociationStatus.ACCEPTED || a.getType() != VTAssociationType.FUNCTION) {
+			if (a.getStatus() != VTAssociationStatus.ACCEPTED ||
+				a.getType() != VTAssociationType.FUNCTION) {
 				continue;
 			}
 			Address x = a.getSourceAddress();
@@ -241,7 +248,9 @@ public final class QualityReport {
 				c.put("destination", VtOps.name(s.getDestinationProgram(), y));
 				Address expected = ft.fwd().get(x);
 				if (expected != null) {
-					c.put("names_say_source_matches", VtOps.name(s.getDestinationProgram(), expected) + " @ " + Fmt.addr(expected));
+					c.put("names_say_source_matches",
+						VtOps.name(s.getDestinationProgram(), expected) + " @ " +
+							Fmt.addr(expected));
 				}
 				List<String> by = new ArrayList<>();
 				for (VTMatch m : s.getMatches(a)) {
@@ -279,8 +288,10 @@ public final class QualityReport {
 				int n = (int) x.get("correct") + (int) x.get("wrong");
 				Double p = (Double) x.get("precision");
 				if (n >= 5 && p != null && p < 0.95) {
-					out.add(e.getKey() + " is unreliable for " + b.getKey() + " items in this pair (precision " +
-						p + " over " + n + "): review such matches by hand rather than auto-accepting.");
+					out.add(e.getKey() + " is unreliable for " + b.getKey() +
+						" items in this pair (precision " +
+						p + " over " + n +
+						"): review such matches by hand rather than auto-accepting.");
 				}
 			}
 		}

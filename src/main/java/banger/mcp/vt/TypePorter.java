@@ -94,7 +94,8 @@ public final class TypePorter {
 			sdtm.findDataTypes(n, found);
 			found.removeIf(t -> t instanceof BuiltInDataType);
 			if (found.isEmpty()) {
-				throw new ToolException("No type named " + n + " in " + src.getName() + " (try search_types).");
+				throw new ToolException(
+					"No type named " + n + " in " + src.getName() + " (try search_types).");
 			}
 			if (found.size() > 1) {
 				throw new ToolException("Type name " + n + " is ambiguous; use a path: " +
@@ -181,12 +182,14 @@ public final class TypePorter {
 		DataType out;
 		if (t instanceof Pointer p) {
 			DataType target = p.getDataType();
-			int len = p.hasLanguageDependantLength() || p.getLength() == srcPtr ? -1 : p.getLength();
+			int len =
+				p.hasLanguageDependantLength() || p.getLength() == srcPtr ? -1 : p.getLength();
 			out = new PointerDataType(target == null ? null : map(target), len, dtm);
 		}
 		else if (t instanceof Array a) {
 			DataType e = map(a.getDataType());
-			out = new ArrayDataType(e, a.getNumElements(), e.getLength() > 0 ? e.getLength() : a.getElementLength(), dtm);
+			out = new ArrayDataType(e, a.getNumElements(),
+				e.getLength() > 0 ? e.getLength() : a.getElementLength(), dtm);
 		}
 		else if (t instanceof BitFieldDataType b) {
 			out = b; // handled by fill
@@ -205,15 +208,18 @@ public final class TypePorter {
 			}
 			else if (t instanceof TypeDef td) {
 				DataType base = map(td.getDataType());
-				out = dtm.resolve(new TypedefDataType(td.getCategoryPath(), td.getName(), base, dtm),
-					DataTypeConflictHandler.REPLACE_HANDLER);
+				out =
+					dtm.resolve(new TypedefDataType(td.getCategoryPath(), td.getName(), base, dtm),
+						DataTypeConflictHandler.REPLACE_HANDLER);
 			}
 			else if (t instanceof FunctionDefinition fd) {
-				FunctionDefinitionDataType f = new FunctionDefinitionDataType(fd.getCategoryPath(), fd.getName(), dtm);
+				FunctionDefinitionDataType f =
+					new FunctionDefinitionDataType(fd.getCategoryPath(), fd.getName(), dtm);
 				f.setReturnType(map(fd.getReturnType()));
 				List<ParameterDefinition> params = new ArrayList<>();
 				for (ParameterDefinition pd : fd.getArguments()) {
-					params.add(new ParameterDefinitionImpl(pd.getName(), map(pd.getDataType()), pd.getComment()));
+					params.add(new ParameterDefinitionImpl(pd.getName(), map(pd.getDataType()),
+						pd.getComment()));
 				}
 				f.setArguments(params.toArray(ParameterDefinition[]::new));
 				f.setVarArgs(fd.hasVarArgs());
@@ -241,7 +247,8 @@ public final class TypePorter {
 		}
 		List<DataType> named = new ArrayList<>();
 		dtm.findDataTypes(t.getName(), named);
-		named.removeIf(d -> d instanceof BuiltInDataType || (d instanceof Composite) != (t instanceof Composite));
+		named.removeIf(d -> d instanceof BuiltInDataType ||
+			(d instanceof Composite) != (t instanceof Composite));
 		return named.size() == 1 ? named.get(0) : null;
 	}
 
@@ -300,15 +307,18 @@ public final class TypePorter {
 				continue; // filler
 			}
 			if (t instanceof Undefined && t.getLength() == srcPtr && srcPtr != dstPtr) {
-				flags.add(name(comp) + " is a pointer-sized unknown (" + t.getName() + "); it may be a pointer");
+				flags.add(name(comp) + " is a pointer-sized unknown (" + t.getName() +
+					"); it may be a pointer");
 			}
 			try {
 				if (comp.isBitFieldComponent() && t instanceof BitFieldDataType b) {
-					target.addBitField(map(b.getBaseDataType()), b.getDeclaredBitSize(), comp.getFieldName(), comp.getComment());
+					target.addBitField(map(b.getBaseDataType()), b.getDeclaredBitSize(),
+						comp.getFieldName(), comp.getComment());
 				}
 				else {
 					DataType m = map(t);
-					target.add(m, m.getLength() > 0 ? m.getLength() : comp.getLength(), comp.getFieldName(), comp.getComment());
+					target.add(m, m.getLength() > 0 ? m.getLength() : comp.getLength(),
+						comp.getFieldName(), comp.getComment());
 				}
 			}
 			catch (Exception e) {
@@ -319,7 +329,8 @@ public final class TypePorter {
 			target.setPackingEnabled(false); // freeze the computed offsets, like the source
 		}
 		if (!natural) {
-			flags.add("the source layout is not its natural layout (packing pragma or explicit padding); check the offsets");
+			flags.add(
+				"the source layout is not its natural layout (packing pragma or explicit padding); check the offsets");
 		}
 		report.add(layout(c, target, flags));
 	}

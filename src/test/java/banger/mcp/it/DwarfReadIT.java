@@ -19,7 +19,8 @@ class DwarfReadIT {
 
 	@BeforeAll
 	static void setUp() throws Exception {
-		assumeTrue(GhidraFixture.Flavor.DWARF.available(), "DWARF fixture not built (build-dwarf.sh)");
+		assumeTrue(GhidraFixture.Flavor.DWARF.available(),
+			"DWARF fixture not built (build-dwarf.sh)");
 		s = GhidraFixture.get().single("dwarf_read", GhidraFixture.Flavor.DWARF);
 	}
 
@@ -50,6 +51,7 @@ class DwarfReadIT {
 		String ns = obj("list_namespaces", Map.of("query", "fixture", "limit", 200)).toString();
 		assertTrue(ns.contains("fixture::Circle") && ns.contains("fixture::Rectangle"), ns);
 		assertTrue(s.call("get_type", Map.of("name", "Packet")).contains("payload_length"));
-		assertTrue(s.call("decompile", Map.of("target", "fixture::parse_packet")).contains("0x42414e47"));
+		assertTrue(
+			s.call("decompile", Map.of("target", "fixture::parse_packet")).contains("0x42414e47"));
 	}
 }

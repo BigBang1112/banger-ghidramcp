@@ -57,7 +57,8 @@ abstract class VtPipelineChecks {
 	void preflightPasses() {
 		JsonObject r = obj("vt_preflight", Map.of("source", v1(), "destination", v2()));
 		assertTrue(r.get("ok").getAsBoolean(), r.toString());
-		assertEquals("symbolized", r.getAsJsonObject("destination").get("verdict").getAsString(), r.toString());
+		assertEquals("symbolized", r.getAsJsonObject("destination").get("verdict").getAsString(),
+			r.toString());
 	}
 
 	@Test
@@ -76,17 +77,20 @@ abstract class VtPipelineChecks {
 		JsonObject job = obj("vt_run_pipeline", Map.of("source", v1(), "destination", v2(),
 			"name", sessionName(), "wait_seconds", 60));
 		if (!"done".equals(job.get("state").getAsString())) {
-			job = obj("job_status", Map.of("job_id", job.get("job_id").getAsString(), "wait_seconds", 60));
+			job = obj("job_status",
+				Map.of("job_id", job.get("job_id").getAsString(), "wait_seconds", 60));
 		}
 		assertEquals("done", job.get("state").getAsString(), job.toString());
-		System.out.println(prefix() + " pipeline steps: " + job.getAsJsonObject("result").get("steps"));
+		System.out.println(
+			prefix() + " pipeline steps: " + job.getAsJsonObject("result").get("steps"));
 		JsonObject bsim = null;
 		for (JsonElement e : job.getAsJsonObject("result").getAsJsonArray("steps")) {
 			if ("bsim_candidates".equals(e.getAsJsonObject().get("step").getAsString())) {
 				bsim = e.getAsJsonObject();
 			}
 		}
-		assertTrue(bsim != null && !bsim.has("error") && bsim.get("matches").getAsInt() > 0, "BSim step: " + bsim);
+		assertTrue(bsim != null && !bsim.has("error") && bsim.get("matches").getAsInt() > 0,
+			"BSim step: " + bsim);
 
 		Program a = session().context.programs().resolve(v1());
 		Program b = session().context.programs().resolve(v2());
@@ -97,10 +101,12 @@ abstract class VtPipelineChecks {
 		JsonArray accepted = new JsonArray();
 		String cursor = "0";
 		while (cursor != null) {
-			JsonObject page = obj("vt_matches", Map.of("session", sessionName(), "status", "accepted",
-				"type", "function", "unique", true, "limit", 1000, "cursor", cursor));
+			JsonObject page =
+				obj("vt_matches", Map.of("session", sessionName(), "status", "accepted",
+					"type", "function", "unique", true, "limit", 1000, "cursor", cursor));
 			accepted.addAll(page.getAsJsonArray("matches"));
-			cursor = page.get("next_cursor").isJsonNull() ? null : page.get("next_cursor").getAsString();
+			cursor =
+				page.get("next_cursor").isJsonNull() ? null : page.get("next_cursor").getAsString();
 		}
 		int total = accepted.size();
 		int correct = 0;
@@ -115,7 +121,8 @@ abstract class VtPipelineChecks {
 			}
 		}
 		double recall = (double) correct / truth.size();
-		System.out.println(prefix() + " pipeline: truth=" + truth.size() + " accepted=" + total + " correct=" + correct +
+		System.out.println(prefix() + " pipeline: truth=" + truth.size() + " accepted=" + total +
+			" correct=" + correct +
 			" wrong=" + wrong.size() + " recall=" + recall);
 		assertTrue(wrong.isEmpty(), "wrong matches accepted: " + wrong);
 		assertTrue(recall >= 0.95, "recall " + recall + " (" + correct + "/" + truth.size() + ")");
@@ -126,42 +133,62 @@ abstract class VtPipelineChecks {
 	@Test
 	@Order(4)
 	void diffReportFindsTheRealChanges() {
-		JsonObject job = obj("vt_diff_report", Map.of("session", sessionName(), "format", "json", "wait_seconds", 60));
+		JsonObject job = obj("vt_diff_report",
+			Map.of("session", sessionName(), "format", "json", "wait_seconds", 60));
 		if (!"done".equals(job.get("state").getAsString())) {
-			job = obj("job_status", Map.of("job_id", job.get("job_id").getAsString(), "wait_seconds", 60));
+			job = obj("job_status",
+				Map.of("job_id", job.get("job_id").getAsString(), "wait_seconds", 60));
 		}
 		assertEquals("done", job.get("state").getAsString(), job.toString());
 		JsonObject r = job.getAsJsonObject("result");
 		System.out.println(prefix() + " diff summary: " + r.getAsJsonObject("summary"));
-		System.out.println(prefix() + " renamed sample: " + Fmt.clip(r.getAsJsonArray("renamed").toString(), 1500));
+		System.out.println(prefix() + " renamed sample: " +
+			Fmt.clip(r.getAsJsonArray("renamed").toString(), 1500));
 
 		Map<String, JsonObject> changed = new HashMap<>();
-		r.getAsJsonArray("changed").forEach(e -> changed.put(e.getAsJsonObject().get("destination").getAsString(), e.getAsJsonObject()));
+		r.getAsJsonArray("changed")
+				.forEach(e -> changed.put(e.getAsJsonObject().get("destination").getAsString(),
+					e.getAsJsonObject()));
 		assertTrue(changed.containsKey("fixture::checksum"), changed.keySet().toString());
 		assertTrue(changed.containsKey("fixture::parse_packet"), changed.keySet().toString());
 		assertTrue(changed.containsKey("main"), changed.keySet().toString());
-		assertTrue(changed.get("main").toString().contains("fixture::validate_packet"), changed.get("main").toString());
-		assertTrue(changed.get("fixture::parse_packet").get("strings_added").toString().contains("parse_packet: reserved version"));
-		assertTrue(!changed.containsKey("fixture::choose_color") && !changed.containsKey("fixture::scale"), changed.keySet().toString());
-		assertTrue(r.getAsJsonArray("only_in_destination").toString().contains("fixture::validate_packet"));
+		assertTrue(changed.get("main").toString().contains("fixture::validate_packet"),
+			changed.get("main").toString());
+		assertTrue(changed.get("fixture::parse_packet")
+				.get("strings_added")
+				.toString()
+				.contains("parse_packet: reserved version"));
+		assertTrue(
+			!changed.containsKey("fixture::choose_color") && !changed.containsKey("fixture::scale"),
+			changed.keySet().toString());
+		assertTrue(r.getAsJsonArray("only_in_destination")
+				.toString()
+				.contains("fixture::validate_packet"));
 		assertTrue(r.getAsJsonArray("renamed").toString().contains("fixture::choose_color"));
 	}
 
 	@Test
 	@Order(5)
 	void qualityReportAuditsTheSession() {
-		JsonObject job = obj("vt_quality_report", Map.of("session", sessionName(), "wait_seconds", 60));
+		JsonObject job =
+			obj("vt_quality_report", Map.of("session", sessionName(), "wait_seconds", 60));
 		if (!"done".equals(job.get("state").getAsString())) {
-			job = obj("job_status", Map.of("job_id", job.get("job_id").getAsString(), "wait_seconds", 60));
+			job = obj("job_status",
+				Map.of("job_id", job.get("job_id").getAsString(), "wait_seconds", 60));
 		}
 		assertEquals("done", job.get("state").getAsString(), job.toString());
 		JsonObject r = job.getAsJsonObject("result");
-		System.out.println(prefix() + " quality: " + r.getAsJsonObject("evidence") + " " + r.get("recommendations"));
+		System.out.println(prefix() + " quality: " + r.getAsJsonObject("evidence") + " " +
+			r.get("recommendations"));
 		// Sizes depend on the toolchain (static libc++ with zig: ~1000 functions; g++: ~40).
-		assertTrue(r.getAsJsonObject("ground_truth").get("function_pairs").getAsInt() >= 10, r.toString());
+		assertTrue(r.getAsJsonObject("ground_truth").get("function_pairs").getAsInt() >= 10,
+			r.toString());
 		JsonObject bytes = r.getAsJsonObject("evidence").getAsJsonObject("exact_bytes");
 		assertTrue(bytes.get("correct").getAsInt() > 0, bytes.toString());
-		assertEquals(0, r.getAsJsonObject("session_audit").get("accepted_functions_contradicting_names").getAsInt(),
+		assertEquals(0,
+			r.getAsJsonObject("session_audit")
+					.get("accepted_functions_contradicting_names")
+					.getAsInt(),
 			r.getAsJsonObject("session_audit").toString());
 	}
 
@@ -169,29 +196,40 @@ abstract class VtPipelineChecks {
 	@Order(6)
 	void unmatchedSuggestionsAndManualMatches() {
 		// The new function has no counterpart.
-		JsonObject dst = obj("vt_unmatched", Map.of("session", sessionName(), "side", "destination", "limit", 500));
+		JsonObject dst = obj("vt_unmatched",
+			Map.of("session", sessionName(), "side", "destination", "limit", 500));
 		assertTrue(dst.toString().contains("fixture::validate_packet"), dst.toString());
 
 		// Undo the rename match: the suggestions must find it again, from the bytes correlator's proposal.
 		String rename = renameMatch();
-		obj("vt_set_status", Map.of("session", sessionName(), "action", "clear", "matches", List.of(rename)));
-		JsonObject again = obj("vt_unmatched", Map.of("session", sessionName(), "side", "destination", "limit", 500));
+		obj("vt_set_status",
+			Map.of("session", sessionName(), "action", "clear", "matches", List.of(rename)));
+		JsonObject again = obj("vt_unmatched",
+			Map.of("session", sessionName(), "side", "destination", "limit", 500));
 		JsonObject row = rowFor(again.getAsJsonArray("unmatched"), "fixture::choose_color");
 		JsonObject best = row.getAsJsonArray("candidates").get(0).getAsJsonObject();
 		assertEquals("fixture::pick_color", best.get("name").getAsString(), row.toString());
-		assertTrue(best.get("reasons").toString().contains("Exact Function Bytes Match"), best.toString());
+		assertTrue(best.get("reasons").toString().contains("Exact Function Bytes Match"),
+			best.toString());
 		// BSim, run by the pipeline, independently proposes the same pair.
-		assertTrue(best.get("reasons").toString().contains("BSim Function Matching"), best.toString());
+		assertTrue(best.get("reasons").toString().contains("BSim Function Matching"),
+			best.toString());
 		assertEquals(1, obj("vt_set_status", Map.of("session", sessionName(), "action", "accept",
-			"matches", List.of(best.get("address").getAsString() + "->" + row.get("address").getAsString()))).get("accepted").getAsInt());
+			"matches",
+			List.of(best.get("address").getAsString() + "->" + row.get("address").getAsString())))
+					.get("accepted")
+					.getAsInt());
 
 		// An id nobody proposed becomes a manual match.
 		Program a = session().context.programs().resolve(v1());
 		Program b = session().context.programs().resolve(v2());
 		// (main is already matched, so accepting is blocked, but the manual match is created.)
 		String manual = fn(a, "main") + "->" + fn(b, "fixture::validate_packet");
-		obj("vt_set_status", Map.of("session", sessionName(), "action", "accept", "matches", List.of(manual)));
-		assertTrue(obj("vt_matches", Map.of("session", sessionName(), "correlator", "Manual")).get("total").getAsInt() >= 1);
+		obj("vt_set_status",
+			Map.of("session", sessionName(), "action", "accept", "matches", List.of(manual)));
+		assertTrue(
+			obj("vt_matches", Map.of("session", sessionName(), "correlator", "Manual")).get("total")
+					.getAsInt() >= 1);
 	}
 
 	/** The code-independent correlators, alone on a fresh session: never wrong, and they find something. */
@@ -206,10 +244,12 @@ abstract class VtPipelineChecks {
 		String name = prefix() + "_structural";
 		obj("vt_create_session", Map.of("source", v1(), "destination", v2(), "name", name));
 		for (String correlator : List.of("VTable Slot Match", "String Reference Match")) {
-			JsonObject job = obj("vt_run_correlator", Map.of("session", name, "correlator", correlator, "wait_seconds", 60));
+			JsonObject job = obj("vt_run_correlator",
+				Map.of("session", name, "correlator", correlator, "wait_seconds", 60));
 			assertEquals("done", job.get("state").getAsString(), job.toString());
-			JsonArray rows = obj("vt_matches", Map.of("session", name, "correlator", correlator, "type", "function",
-				"limit", 1000)).getAsJsonArray("matches");
+			JsonArray rows = obj("vt_matches",
+				Map.of("session", name, "correlator", correlator, "type", "function",
+					"limit", 1000)).getAsJsonArray("matches");
 			int correct = 0;
 			List<String> wrong = new ArrayList<>();
 			for (JsonElement e : rows) {
@@ -221,18 +261,22 @@ abstract class VtPipelineChecks {
 					wrong.add(e.toString());
 				}
 			}
-			System.out.println(prefix() + " " + correlator + ": " + rows.size() + " matches, " + correct + " confirmed");
+			System.out.println(prefix() + " " + correlator + ": " + rows.size() + " matches, " +
+				correct + " confirmed");
 			assertTrue(wrong.isEmpty(), correlator + " wrong: " + wrong);
 			assertTrue(correct > 0, correlator + " found nothing: " + rows);
 		}
-		String vt = obj("vt_matches", Map.of("session", name, "correlator", "VTable Slot Match", "type", "function",
-			"limit", 1000)).toString();
-		assertTrue(vt.contains("fixture::Circle::area") && vt.contains("fixture::Rectangle::kind"), vt);
+		String vt = obj("vt_matches",
+			Map.of("session", name, "correlator", "VTable Slot Match", "type", "function",
+				"limit", 1000)).toString();
+		assertTrue(vt.contains("fixture::Circle::area") && vt.contains("fixture::Rectangle::kind"),
+			vt);
 	}
 
 	private String renameMatch() {
-		JsonArray rows = obj("vt_matches", Map.of("session", sessionName(), "query", "choose_color", "status", "accepted",
-			"type", "function")).getAsJsonArray("matches");
+		JsonArray rows = obj("vt_matches",
+			Map.of("session", sessionName(), "query", "choose_color", "status", "accepted",
+				"type", "function")).getAsJsonArray("matches");
 		return rows.get(0).getAsJsonObject().get("match").getAsString();
 	}
 
@@ -253,7 +297,8 @@ abstract class VtPipelineChecks {
 		byName(a, n).forEach((name, fs) -> {
 			List<Function> other = dst.get(name);
 			if (fs.size() == 1 && other != null && other.size() == 1) {
-				truth.put(Fmt.addr(fs.get(0).getEntryPoint()), Fmt.addr(other.get(0).getEntryPoint()));
+				truth.put(Fmt.addr(fs.get(0).getEntryPoint()),
+					Fmt.addr(other.get(0).getEntryPoint()));
 			}
 		});
 		// Overloads share a demangled name; pair them by their mangled names.

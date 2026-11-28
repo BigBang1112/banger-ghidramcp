@@ -49,8 +49,9 @@ public final class CoreTools {
 				"available in the Ghidra GUI.",
 			Schema.empty(), new ToolDef.Hints(false, false, true), args -> {
 				if (!ctx.env().requestShutdown()) {
-					throw new ToolException("shutdown only works for headless servers; in Ghidra use " +
-						"Tools > BangerMCP or disable the plugin.");
+					throw new ToolException(
+						"shutdown only works for headless servers; in Ghidra use " +
+							"Tools > BangerMCP or disable the plugin.");
 				}
 				return ToolResult.json(Map.of("stopping", true));
 			}));
@@ -76,8 +77,10 @@ public final class CoreTools {
 			"Opens a program from the project for use by other tools without opening it in a " +
 				"Ghidra window. Other tools open programs on demand anyway; use this to check a " +
 				"path or to keep a program loaded.",
-			Schema.object().string("path", "Project path or file name, from list_programs.")
-					.required("path").build(),
+			Schema.object()
+					.string("path", "Project path or file name, from list_programs.")
+					.required("path")
+					.build(),
 			ToolDef.Hints.READ_ONLY, args -> {
 				Program p = ctx.programs().resolve(args.requireString("path"));
 				return programInfo(p);
@@ -136,7 +139,8 @@ public final class CoreTools {
 			row.put("format", meta.get("Executable Format"));
 			rows.add(row);
 		}
-		return ToolResult.json(Page.of("programs", rows, args, Map.of("project", project.getName())));
+		return ToolResult
+				.json(Page.of("programs", rows, args, Map.of("project", project.getName())));
 	}
 
 	private static void collectPrograms(DomainFolder folder, List<DomainFile> out) {
@@ -180,7 +184,8 @@ public final class CoreTools {
 			m.put("name", b.getName());
 			m.put("start", Fmt.addr(b.getStart()));
 			m.put("size", b.getSize());
-			m.put("perms", (b.isRead() ? "r" : "-") + (b.isWrite() ? "w" : "-") + (b.isExecute() ? "x" : "-"));
+			m.put("perms",
+				(b.isRead() ? "r" : "-") + (b.isWrite() ? "w" : "-") + (b.isExecute() ? "x" : "-"));
 			if (!b.isInitialized()) {
 				m.put("initialized", false);
 			}
@@ -191,8 +196,10 @@ public final class CoreTools {
 	}
 
 	/** Memory blocks that hold only linker-generated call stubs (ELF PLT, Mach-O stubs, ...) or import placeholders (the EXTERNAL block Ghidra creates for ELF imports). */
-	private static final java.util.Set<String> STUB_BLOCKS = java.util.Set.of(".plt", ".plt.got", ".plt.sec",
-		".iplt", ".plt.bnd", "__stubs", "__stub_helper", "__auth_stubs", ".MIPS.stubs", ".glink", "EXTERNAL");
+	private static final java.util.Set<String> STUB_BLOCKS =
+		java.util.Set.of(".plt", ".plt.got", ".plt.sec",
+			".iplt", ".plt.bnd", "__stubs", "__stub_helper", "__auth_stubs", ".MIPS.stubs",
+			".glink", "EXTERNAL");
 
 	static boolean isLinkerStub(Program p, Function f) {
 		MemoryBlock b = p.getMemory().getBlock(f.getEntryPoint());
@@ -234,8 +241,10 @@ public final class CoreTools {
 				thunks++;
 				Function target = f.getThunkedFunction(true);
 				if (target != null) {
-					source = target.isExternal() && target.getSymbol().getSource() == SourceType.DEFAULT
-							? SourceType.IMPORTED : target.getSymbol().getSource();
+					source =
+						target.isExternal() && target.getSymbol().getSource() == SourceType.DEFAULT
+								? SourceType.IMPORTED
+								: target.getSymbol().getSource();
 				}
 			}
 			bySource.merge(source, 1, Integer::sum);
@@ -270,7 +279,8 @@ public final class CoreTools {
 			verdict = "stripped";
 		}
 		if (!hasDebug) {
-			notes.add("No PDB or DWARF was applied; names come from exports, symbol tables or analysis only.");
+			notes.add(
+				"No PDB or DWARF was applied; names come from exports, symbol tables or analysis only.");
 		}
 		if (!GhidraProgramUtilities.isAnalyzed(p)) {
 			notes.add("The program has not been auto-analyzed; function counts are incomplete.");

@@ -44,7 +44,8 @@ final class GhidraFixture {
 
 		Session(GhidraProject project, Program... programs) {
 			this.program = programs[0];
-			this.context = new GhidraContext(new FixedGhidraEnv(project.getProject(), List.of(programs)));
+			this.context =
+				new GhidraContext(new FixedGhidraEnv(project.getProject(), List.of(programs)));
 			context.policy(policy);
 			this.registry = BangerMcp.tools(context);
 		}
@@ -103,7 +104,8 @@ final class GhidraFixture {
 
 	/** Which build of the fixture: MSVC PE + PDB (Windows) or ELF + DWARF (GCC/Clang/zig). */
 	enum Flavor {
-		MSVC("fixture.exe", "fixture_v2.exe"), DWARF("fixture_dwarf", "fixture_dwarf_v2"),
+		MSVC("fixture.exe", "fixture_v2.exe"),
+		DWARF("fixture_dwarf", "fixture_dwarf_v2"),
 		/** The same source as x64 (v1) and 32-bit x86 (v2), both MSVC + PDB. */
 		MSVC_CROSS("fixture.exe", "fixture_x86.exe"),
 		/** x86-64 (v1) and 32-bit i386 (v1) ELF + DWARF. */
@@ -161,12 +163,15 @@ final class GhidraFixture {
 	private GhidraFixture() throws Exception {
 		Path work = Files.createDirectories(Path.of("build", "it-ghidra"));
 		// Keep Ghidra's user settings out of the developer's real profile.
-		System.setProperty("application.settingsdir", work.resolve("settings").toAbsolutePath().toString());
+		System.setProperty("application.settingsdir",
+			work.resolve("settings").toAbsolutePath().toString());
 		if (!Application.isInitialized()) {
-			HeadlessGhidraApplicationConfiguration config = new HeadlessGhidraApplicationConfiguration();
+			HeadlessGhidraApplicationConfiguration config =
+				new HeadlessGhidraApplicationConfiguration();
 			config.setInitializeLogging(false);
 			Application.initializeApplication(
-				new GhidraApplicationLayout(new File(System.getProperty("ghidra.install.dir"))), config);
+				new GhidraApplicationLayout(new File(System.getProperty("ghidra.install.dir"))),
+				config);
 		}
 		Path projectDir = Files.createDirectories(work.resolve("projects"));
 		project = GhidraProject.createProject(projectDir.toAbsolutePath().toString(),

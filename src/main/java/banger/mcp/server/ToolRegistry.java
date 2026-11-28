@@ -73,7 +73,8 @@ public final class ToolRegistry {
 		catch (Exception | LinkageError e) {
 			LOG.error("Tool '" + tool.name() + "' failed", e);
 			return ToolResult.error("Internal error in tool '" + tool.name() + "': " +
-				e.getClass().getSimpleName() + (e.getMessage() == null ? "" : ": " + e.getMessage()));
+				e.getClass().getSimpleName() +
+				(e.getMessage() == null ? "" : ": " + e.getMessage()));
 		}
 	}
 }

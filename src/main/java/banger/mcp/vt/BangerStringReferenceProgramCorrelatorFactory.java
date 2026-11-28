@@ -37,7 +37,8 @@ import ghidra.util.task.TaskMonitor;
  * proposals. Strings are compared by value (narrow and wide alike), so this works across
  * instruction sets and on stripped builds.
  */
-public class BangerStringReferenceProgramCorrelatorFactory extends VTAbstractProgramCorrelatorFactory {
+public class BangerStringReferenceProgramCorrelatorFactory
+		extends VTAbstractProgramCorrelatorFactory {
 
 	public static final String NAME = "BangerMCP: String Reference Match";
 
@@ -80,13 +81,15 @@ public class BangerStringReferenceProgramCorrelatorFactory extends VTAbstractPro
 	}
 
 	@Override
-	protected VTProgramCorrelator doCreateCorrelator(Program src, AddressSetView srcSet, Program dst,
+	protected VTProgramCorrelator doCreateCorrelator(Program src, AddressSetView srcSet,
+			Program dst,
 			AddressSetView dstSet, VTOptions options) {
 		return new Correlator(src, srcSet, dst, dstSet, options);
 	}
 
 	/** Strings referenced directly (or through one pointer) by each function of a program. */
-	static Map<Function, Set<String>> stringsByFunction(Program p, int minLength, TaskMonitor monitor)
+	static Map<Function, Set<String>> stringsByFunction(Program p, int minLength,
+			TaskMonitor monitor)
 			throws CancelledException {
 		Map<Function, Set<String>> out = new LinkedHashMap<>();
 		Listing listing = p.getListing();
@@ -129,7 +132,8 @@ public class BangerStringReferenceProgramCorrelatorFactory extends VTAbstractPro
 	}
 
 	static final class Correlator extends VTAbstractProgramCorrelator {
-		Correlator(Program src, AddressSetView srcSet, Program dst, AddressSetView dstSet, ToolOptions options) {
+		Correlator(Program src, AddressSetView srcSet, Program dst, AddressSetView dstSet,
+				ToolOptions options) {
 			super(src, srcSet, dst, dstSet, options);
 		}
 
@@ -139,7 +143,8 @@ public class BangerStringReferenceProgramCorrelatorFactory extends VTAbstractPro
 		}
 
 		@Override
-		protected void doCorrelate(VTMatchSet matchSet, TaskMonitor monitor) throws CancelledException {
+		protected void doCorrelate(VTMatchSet matchSet, TaskMonitor monitor)
+				throws CancelledException {
 			int maxUses = getOptions().getInt(MAX_USES, 3);
 			int minLength = getOptions().getInt(MIN_LENGTH, 4);
 			double minAnchored = getOptions().getDouble(MIN_ANCHOR_SIMILARITY, 0.5);
@@ -147,9 +152,11 @@ public class BangerStringReferenceProgramCorrelatorFactory extends VTAbstractPro
 			double maxRatio = getOptions().getDouble(MAX_SIZE_RATIO, 4.0);
 
 			monitor.setMessage("Collecting source string references");
-			Map<Function, Set<String>> srcAll = stringsByFunction(getSourceProgram(), minLength, monitor);
+			Map<Function, Set<String>> srcAll =
+				stringsByFunction(getSourceProgram(), minLength, monitor);
 			monitor.setMessage("Collecting destination string references");
-			Map<Function, Set<String>> dstAll = stringsByFunction(getDestinationProgram(), minLength, monitor);
+			Map<Function, Set<String>> dstAll =
+				stringsByFunction(getDestinationProgram(), minLength, monitor);
 
 			// Users per string over whole programs: rarity is a property of the build.
 			Map<String, List<Function>> srcUsers = users(srcAll);
@@ -171,8 +178,10 @@ public class BangerStringReferenceProgramCorrelatorFactory extends VTAbstractPro
 				List<Function> s = srcUsers.get(str);
 				List<Function> d = dstUsers.get(str);
 				if (s.size() == 1 && d.size() == 1) {
-					anchors.computeIfAbsent(s.get(0), k -> new HashMap<>()).merge(d.get(0), 1, Integer::sum);
-					reverse.computeIfAbsent(d.get(0), k -> new HashMap<>()).merge(s.get(0), 1, Integer::sum);
+					anchors.computeIfAbsent(s.get(0), k -> new HashMap<>())
+							.merge(d.get(0), 1, Integer::sum);
+					reverse.computeIfAbsent(d.get(0), k -> new HashMap<>())
+							.merge(s.get(0), 1, Integer::sum);
 				}
 			}
 
@@ -194,13 +203,15 @@ public class BangerStringReferenceProgramCorrelatorFactory extends VTAbstractPro
 				}
 				Map.Entry<Function, Integer> only = a.entrySet().iterator().next();
 				Function df = only.getKey();
-				if (reverse.get(df).size() != 1 || !dstRare.containsKey(df) || !sizesAgree(sf, df, maxRatio)) {
+				if (reverse.get(df).size() != 1 || !dstRare.containsKey(df) ||
+					!sizesAgree(sf, df, maxRatio)) {
 					continue;
 				}
 				double j = jaccard(e.getValue(), dstRare.get(df));
 				if (j >= minAnchored) {
 					anchoredDst.add(df);
-					matchSet.addMatch(info(matchSet, sf, df, j, ANCHORED_CONFIDENCE + only.getValue()));
+					matchSet.addMatch(
+						info(matchSet, sf, df, j, ANCHORED_CONFIDENCE + only.getValue()));
 				}
 			}
 
@@ -227,7 +238,8 @@ public class BangerStringReferenceProgramCorrelatorFactory extends VTAbstractPro
 		}
 
 		/** The uniquely most similar candidate, or null on a tie. */
-		private static Function best(Function f, Set<String> strings, Map<String, List<Function>> otherByString,
+		private static Function best(Function f, Set<String> strings,
+				Map<String, List<Function>> otherByString,
 				Map<Function, Set<String>> otherRare, Set<Function> exclude) {
 			Set<Function> candidates = new HashSet<>();
 			for (String s : strings) {
@@ -255,11 +267,13 @@ public class BangerStringReferenceProgramCorrelatorFactory extends VTAbstractPro
 
 		private static Map<String, List<Function>> users(Map<Function, Set<String>> byFunction) {
 			Map<String, List<Function>> out = new HashMap<>();
-			byFunction.forEach((f, ss) -> ss.forEach(s -> out.computeIfAbsent(s, k -> new ArrayList<>()).add(f)));
+			byFunction.forEach(
+				(f, ss) -> ss.forEach(s -> out.computeIfAbsent(s, k -> new ArrayList<>()).add(f)));
 			return out;
 		}
 
-		private static Map<Function, Set<String>> restrict(Map<Function, Set<String>> all, Set<String> rare,
+		private static Map<Function, Set<String>> restrict(Map<Function, Set<String>> all,
+				Set<String> rare,
 				AddressSetView set) {
 			Map<Function, Set<String>> out = new LinkedHashMap<>();
 			all.forEach((f, ss) -> {
@@ -297,7 +311,8 @@ public class BangerStringReferenceProgramCorrelatorFactory extends VTAbstractPro
 			return x > 0 && y > 0 && Math.max(x, y) / Math.min(x, y) <= maxRatio;
 		}
 
-		private static VTMatchInfo info(VTMatchSet set, Function s, Function d, double similarity, double confidence) {
+		private static VTMatchInfo info(VTMatchSet set, Function s, Function d, double similarity,
+				double confidence) {
 			VTMatchInfo m = new VTMatchInfo(set);
 			m.setSimilarityScore(new VTScore(similarity));
 			m.setConfidenceScore(new VTScore(confidence));

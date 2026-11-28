@@ -16,7 +16,8 @@ class NameNormalizerTest {
 
 	@Test
 	void msvcHashesAndOrdinals() {
-		same("?hidden_helper@?A0x6c1f5b3e@fixture@@YAHH@Z", "?hidden_helper@?A0x0badf00d@fixture@@YAHH@Z");
+		same("?hidden_helper@?A0x6c1f5b3e@fixture@@YAHH@Z",
+			"?hidden_helper@?A0x0badf00d@fixture@@YAHH@Z");
 		same("fixture::apply_twice::__l2::<lambda_0499449c8a01e0e48341966fae0ed695>",
 			"fixture::apply_twice::__l3::<lambda_ffffffffffffffffffffffffffffffff>");
 		same("UnDecorator::getDecoratedName::`2'", "UnDecorator::getDecoratedName::`5'");

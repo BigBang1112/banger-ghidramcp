@@ -53,7 +53,8 @@ public final class DataTools {
 			Match.args(Schema.object().program(), "type names")
 					.choice("kind", "Only this kind. Default all.", "struct", "union", "enum",
 						"typedef", "function", "pointer", "array", "other")
-					.string("category", "Only types whose category path starts with this, e.g. '/fixture'.")
+					.string("category",
+						"Only types whose category path starts with this, e.g. '/fixture'.")
 					.paging(100)
 					.build(),
 			ToolDef.Hints.READ_ONLY, args -> searchTypes(ctx.program(args), args)));
@@ -61,11 +62,13 @@ public final class DataTools {
 		registry.register(new ToolDef("get_type", "Get data type",
 			"Full definition of a data type in C-like syntax with field offsets and sizes. " +
 				"Accepts a full path ('/fixture/Packet') or a bare name ('Packet').",
-			Schema.object().program()
+			Schema.object()
+					.program()
 					.string("name", "Type name or full category path.")
 					.required("name")
 					.build(),
-			ToolDef.Hints.READ_ONLY, args -> getType(ctx.program(args), args.requireString("name"))));
+			ToolDef.Hints.READ_ONLY,
+			args -> getType(ctx.program(args), args.requireString("name"))));
 
 		registry.register(new ToolDef("search_strings", "Search strings",
 			"Searches defined strings, returning address, value and the functions that " +
@@ -150,7 +153,8 @@ public final class DataTools {
 			dtm.findDataTypes(n, found);
 			Set<DataType> unique = new LinkedHashSet<>(found);
 			if (unique.size() > 1) {
-				StringBuilder sb = new StringBuilder("'" + name + "' matches several types; pass the full path:");
+				StringBuilder sb =
+					new StringBuilder("'" + name + "' matches several types; pass the full path:");
 				unique.forEach(d -> sb.append("\n  ").append(d.getPathName()));
 				throw new ToolException(sb.toString());
 			}
@@ -165,20 +169,30 @@ public final class DataTools {
 	/** C-like definition with offsets, readable by both people and models. */
 	static String define(DataType dt) {
 		StringBuilder sb = new StringBuilder();
-		sb.append("// ").append(dt.getPathName()).append("  size=0x").append(Integer.toHexString(Math.max(dt.getLength(), 0)));
+		sb.append("// ")
+				.append(dt.getPathName())
+				.append("  size=0x")
+				.append(Integer.toHexString(Math.max(dt.getLength(), 0)));
 		if (dt.getDescription() != null && !dt.getDescription().isBlank()) {
 			sb.append("  ").append(dt.getDescription().replace('\n', ' '));
 		}
 		sb.append('\n');
 		if (dt instanceof Composite c) {
-			sb.append(c instanceof Union ? "union " : "struct ").append(dt.getName()).append(" {\n");
+			sb.append(c instanceof Union ? "union " : "struct ")
+					.append(dt.getName())
+					.append(" {\n");
 			for (DataTypeComponent comp : c.getDefinedComponents()) {
 				sb.append(String.format("    /* 0x%04x */ ", comp.getOffset()));
-				String field = comp.getFieldName() != null ? comp.getFieldName() : comp.getDefaultFieldName();
+				String field =
+					comp.getFieldName() != null ? comp.getFieldName() : comp.getDefaultFieldName();
 				DataType ct = comp.getDataType();
 				if (ct instanceof Array arr) {
-					sb.append(arr.getDataType().getDisplayName()).append(' ').append(field)
-							.append('[').append(arr.getNumElements()).append(']');
+					sb.append(arr.getDataType().getDisplayName())
+							.append(' ')
+							.append(field)
+							.append('[')
+							.append(arr.getNumElements())
+							.append(']');
 				}
 				else if (comp.isBitFieldComponent()) {
 					sb.append(ct.getDisplayName()).append(' ').append(field);
@@ -200,13 +214,21 @@ public final class DataTools {
 			java.util.Arrays.sort(values);
 			for (long v : values) {
 				for (String nm : e.getNames(v)) {
-					sb.append("    ").append(nm).append(" = 0x").append(Long.toHexString(v)).append(",\n");
+					sb.append("    ")
+							.append(nm)
+							.append(" = 0x")
+							.append(Long.toHexString(v))
+							.append(",\n");
 				}
 			}
 			sb.append("};\n");
 		}
 		else if (dt instanceof TypeDef td) {
-			sb.append("typedef ").append(td.getDataType().getDisplayName()).append(' ').append(dt.getName()).append(";\n");
+			sb.append("typedef ")
+					.append(td.getDataType().getDisplayName())
+					.append(' ')
+					.append(dt.getName())
+					.append(";\n");
 		}
 		else if (dt instanceof FunctionDefinition fd) {
 			sb.append("typedef ").append(fd.getPrototypeString()).append(";\n");

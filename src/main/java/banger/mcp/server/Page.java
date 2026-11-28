@@ -34,7 +34,8 @@ public final class Page {
 		int limit = Math.clamp(args.integer("limit", defaultLimit), 1, MAX_LIMIT);
 		int offset = decode(args.string("cursor", null));
 		if (offset > items.size()) {
-			throw new ToolException("Cursor is past the end of the list; start again without a cursor.");
+			throw new ToolException(
+				"Cursor is past the end of the list; start again without a cursor.");
 		}
 		int end = Math.min(items.size(), offset + limit);
 		// Stop early rather than exceed the size budget: a cut-off JSON result is unusable.
@@ -73,6 +74,7 @@ public final class Page {
 		catch (NumberFormatException e) {
 			// fall through
 		}
-		throw new ToolException("Invalid cursor '" + cursor + "'; pass back the next_cursor value unchanged.");
+		throw new ToolException(
+			"Invalid cursor '" + cursor + "'; pass back the next_cursor value unchanged.");
 	}
 }

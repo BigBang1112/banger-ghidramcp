@@ -48,7 +48,8 @@ final class Match {
 				String lq = q.toLowerCase(Locale.ROOT);
 				yield s -> s != null && s.toLowerCase(Locale.ROOT).contains(lq);
 			}
-			default -> throw new ToolException("Unknown mode '" + mode + "'; use substring, exact or regex.");
+			default -> throw new ToolException(
+				"Unknown mode '" + mode + "'; use substring, exact or regex.");
 		};
 	}
 }

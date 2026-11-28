@@ -3,6 +3,7 @@ package banger.mcp.ghidra;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -122,7 +123,7 @@ public final class Jobs implements AutoCloseable {
 			Map<String, Object> m = new LinkedHashMap<>();
 			m.put("job_id", id);
 			m.put("name", name);
-			m.put("state", state.name().toLowerCase());
+			m.put("state", state.name().toLowerCase(Locale.ROOT));
 			long end = finished > 0 ? finished : System.currentTimeMillis();
 			m.put("elapsed_seconds", Math.round((end - started) / 100.0) / 10.0);
 			if (state == State.RUNNING) {
@@ -182,7 +183,8 @@ public final class Jobs implements AutoCloseable {
 	public synchronized Job get(String id) {
 		Job j = jobs.get(id);
 		if (j == null) {
-			throw new ToolException("No job '" + id + "'. Finished jobs are kept for a while only; see list_jobs.");
+			throw new ToolException(
+				"No job '" + id + "'. Finished jobs are kept for a while only; see list_jobs.");
 		}
 		return j;
 	}

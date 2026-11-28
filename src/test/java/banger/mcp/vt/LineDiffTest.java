@@ -32,7 +32,8 @@ class LineDiffTest {
 
 	@Test
 	void insertionsAndDeletions() {
-		LineDiff.Result r = LineDiff.diff(List.of("a", "b", "c"), List.of("a", "c", "d"), "s", "d", 0);
+		LineDiff.Result r =
+			LineDiff.diff(List.of("a", "b", "c"), List.of("a", "c", "d"), "s", "d", 0);
 		assertEquals(1, r.added());
 		assertEquals(1, r.removed());
 		assertTrue(r.unified().contains("-b") && r.unified().contains("+d"), r.unified());

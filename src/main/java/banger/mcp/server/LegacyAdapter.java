@@ -29,7 +29,8 @@ final class LegacyAdapter implements AutoCloseable {
 				.stream()
 				.map(tool -> McpStatelessServerFeatures.SyncToolSpecification.builder()
 						.tool(toSchema(tool))
-						.callHandler((ctx, request) -> toResult(registry.invoke(tool, request.arguments())))
+						.callHandler(
+							(ctx, request) -> toResult(registry.invoke(tool, request.arguments())))
 						.build())
 				.toList();
 

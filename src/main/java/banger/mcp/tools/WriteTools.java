@@ -66,7 +66,9 @@ public final class WriteTools {
 				"only a default name (DAT_/LAB_), a label is created. A qualified new name " +
 				"('ns::Class::name') also moves the symbol into that namespace, creating it if " +
 				"needed. For decompiler locals and parameters use set_variable.",
-			Schema.object().program().target("Symbol or address to rename")
+			Schema.object()
+					.program()
+					.target("Symbol or address to rename")
 					.string("new_name", "The new name, optionally qualified with '::'.")
 					.required("new_name")
 					.build(),
@@ -75,7 +77,9 @@ public final class WriteTools {
 		registry.register(new ToolDef("set_comment", "Set comment",
 			"Sets or clears a comment. Default type: 'plate' at a function entry, else 'eol'. " +
 				"An empty comment removes it.",
-			Schema.object().program().target("Address or symbol to comment")
+			Schema.object()
+					.program()
+					.target("Address or symbol to comment")
 					.string("comment", "Comment text; empty to remove.")
 					.choice("type", "Comment type.", "eol", "pre", "post", "plate", "repeatable")
 					.required("comment")
@@ -87,7 +91,9 @@ public final class WriteTools {
 				"Parameter names and types and the return type are applied; the function name " +
 				"in the text is ignored (use rename). Include a calling convention such as " +
 				"__fastcall to change it.",
-			Schema.object().program().target("Function to change")
+			Schema.object()
+					.program()
+					.target("Function to change")
 					.string("signature", "C function prototype.")
 					.required("signature")
 					.build(),
@@ -96,10 +102,13 @@ public final class WriteTools {
 		registry.register(new ToolDef("set_variable", "Rename or retype a variable",
 			"Renames and/or retypes a local variable or parameter as shown in the decompiler " +
 				"output (e.g. 'uVar1', 'param_2', 'local_18'). Use names exactly as decompile prints them.",
-			Schema.object().program().target("Function containing the variable")
+			Schema.object()
+					.program()
+					.target("Function containing the variable")
 					.string("variable", "Current variable name from the decompiler output.")
 					.string("new_name", "New name (optional if only changing the type).")
-					.string("type", "New data type, e.g. 'uint', 'Packet *', 'char[16]' (optional).")
+					.string("type",
+						"New data type, e.g. 'uint', 'Packet *', 'char[16]' (optional).")
 					.required("variable")
 					.build(),
 			ToolDef.Hints.WRITE, args -> setVariable(ctx, ctx.program(args), args)));
@@ -108,9 +117,13 @@ public final class WriteTools {
 			"Applies a data type at an address (e.g. make a global a 'Packet' or 'char[32]'). " +
 				"Replaces a data item that starts there; fails if it would overlap other defined " +
 				"data unless force=true (destructive: clears the conflicting items).",
-			Schema.object().program().target("Address or data symbol")
-					.string("type", "Data type expression, e.g. 'uint', 'Packet', 'char *', 'byte[16]'.")
-					.bool("force", "Clear any conflicting data. Destructive; disabled unless allowed in settings.")
+			Schema.object()
+					.program()
+					.target("Address or data symbol")
+					.string("type",
+						"Data type expression, e.g. 'uint', 'Packet', 'char *', 'byte[16]'.")
+					.bool("force",
+						"Clear any conflicting data. Destructive; disabled unless allowed in settings.")
 					.required("type")
 					.build(),
 			ToolDef.Hints.WRITE, args -> setDataType(ctx, ctx.program(args), args)));
@@ -119,17 +132,20 @@ public final class WriteTools {
 			"Adds structures, unions, enums and typedefs to the program from C declarations, e.g. " +
 				"'struct Header { uint magic; ushort version; };'. Types already in the program " +
 				"can be referenced. Returns the created type paths.",
-			Schema.object().program()
+			Schema.object()
+					.program()
 					.string("c_code", "One or more C type declarations.")
 					.required("c_code")
 					.build(),
-			ToolDef.Hints.WRITE, args -> defineTypes(ctx.program(args), args.requireString("c_code"))));
+			ToolDef.Hints.WRITE,
+			args -> defineTypes(ctx.program(args), args.requireString("c_code"))));
 
 		registry.register(new ToolDef("batch_annotate", "Batch annotate",
 			"Applies several edits as ONE undo step, all-or-nothing: if any edit fails, none are " +
 				"kept. Each operation is {\"tool\": <rename|set_comment|set_signature|set_variable|" +
 				"set_data_type|define_types>, \"args\": {...}}. All operations apply to 'program'.",
-			Schema.object().program()
+			Schema.object()
+					.program()
 					.array("operations", "The edits, in order.", Schema.object()
 							.string("tool", "Tool name.")
 							.anyObject("args", "Arguments for that tool (without 'program').")
@@ -150,7 +166,8 @@ public final class WriteTools {
 			"Saves the program to the project. Needed for programs that are not open in a Ghidra " +
 				"window, whose changes are otherwise lost when the server stops. Note: this also " +
 				"saves any unsaved changes the user made in Ghidra.",
-			Schema.object().program()
+			Schema.object()
+					.program()
 					.string("description", "Optional save comment.")
 					.build(),
 			ToolDef.Hints.WRITE, args -> save(ctx.program(args), args)));
@@ -167,24 +184,27 @@ public final class WriteTools {
 				: loc.symbol() != null ? loc.symbol() : st.getPrimarySymbol(loc.address());
 		String oldName = sym == null ? null : sym.getName(true);
 
-		Symbol result = Writes.run(p, "rename " + (oldName != null ? oldName : Fmt.addr(loc.address())) +
-			" to " + newName, () -> {
-				Namespace ns = sym != null ? sym.getParentNamespace() : p.getGlobalNamespace();
-				String simple = newName;
-				int sep = newName.lastIndexOf("::");
-				if (sep > 0) {
-					ns = NamespaceUtils.createNamespaceHierarchy(newName.substring(0, sep), null, p,
-						SourceType.USER_DEFINED);
-					simple = newName.substring(sep + 2);
-				}
-				if (sym == null || sym.isDynamic()) {
-					Symbol label = st.createLabel(loc.address(), simple, ns, SourceType.USER_DEFINED);
-					label.setPrimary();
-					return label;
-				}
-				sym.setNameAndNamespace(simple, ns, SourceType.USER_DEFINED);
-				return sym;
-			});
+		Symbol result =
+			Writes.run(p, "rename " + (oldName != null ? oldName : Fmt.addr(loc.address())) +
+				" to " + newName, () -> {
+					Namespace ns = sym != null ? sym.getParentNamespace() : p.getGlobalNamespace();
+					String simple = newName;
+					int sep = newName.lastIndexOf("::");
+					if (sep > 0) {
+						ns = NamespaceUtils.createNamespaceHierarchy(newName.substring(0, sep),
+							null, p,
+							SourceType.USER_DEFINED);
+						simple = newName.substring(sep + 2);
+					}
+					if (sym == null || sym.isDynamic()) {
+						Symbol label =
+							st.createLabel(loc.address(), simple, ns, SourceType.USER_DEFINED);
+						label.setPrimary();
+						return label;
+					}
+					sym.setNameAndNamespace(simple, ns, SourceType.USER_DEFINED);
+					return sym;
+				});
 		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("old_name", oldName);
 		out.put("new_name", result.getName(true));
@@ -199,7 +219,8 @@ public final class WriteTools {
 		String typeName = args.string("type", null);
 		CommentType type;
 		if (typeName == null) {
-			boolean atEntry = loc.function() != null && loc.function().getEntryPoint().equals(loc.address());
+			boolean atEntry =
+				loc.function() != null && loc.function().getEntryPoint().equals(loc.address());
 			type = atEntry ? CommentType.PLATE : CommentType.EOL;
 		}
 		else {
@@ -214,7 +235,8 @@ public final class WriteTools {
 		}
 		Address a = loc.address();
 		if (!a.isMemoryAddress()) {
-			throw new ToolException("Comments need a memory address; '" + args.string("target", "") + "' has none.");
+			throw new ToolException(
+				"Comments need a memory address; '" + args.string("target", "") + "' has none.");
 		}
 		String value = text.isEmpty() ? null : text;
 		Writes.run(p, (value == null ? "clear " : "set ") + type.name().toLowerCase(Locale.ROOT) +
@@ -234,7 +256,8 @@ public final class WriteTools {
 		String text = args.requireString("signature");
 		FunctionDefinitionDataType def;
 		try {
-			def = new FunctionSignatureParser(p.getDataTypeManager(), null).parse(f.getSignature(), text);
+			def = new FunctionSignatureParser(p.getDataTypeManager(), null).parse(f.getSignature(),
+				text);
 		}
 		catch (Exception e) {
 			throw new ToolException("Cannot parse signature '" + text + "': " + e.getMessage());
@@ -243,7 +266,8 @@ public final class WriteTools {
 		boolean keepConvention = cc == null || cc.equals("unknown") || cc.equals("default");
 		Writes.run(p, "set signature of " + Fmt.qualified(f), () -> {
 			ApplyFunctionSignatureCmd cmd = new ApplyFunctionSignatureCmd(f.getEntryPoint(), def,
-				SourceType.USER_DEFINED, keepConvention, false, DataTypeConflictHandler.DEFAULT_HANDLER,
+				SourceType.USER_DEFINED, keepConvention, false,
+				DataTypeConflictHandler.DEFAULT_HANDLER,
 				ghidra.app.cmd.function.FunctionRenameOption.NO_CHANGE);
 			if (!cmd.applyTo(p, TaskMonitor.DUMMY)) {
 				throw new ToolException("Could not apply signature: " + cmd.getStatusMsg());
@@ -334,7 +358,8 @@ public final class WriteTools {
 		if (force) {
 			ctx.policy().requireDestructive("set_data_type with force=true");
 		}
-		ClearDataMode mode = force ? ClearDataMode.CLEAR_ALL_CONFLICT_DATA : ClearDataMode.CLEAR_SINGLE_DATA;
+		ClearDataMode mode =
+			force ? ClearDataMode.CLEAR_ALL_CONFLICT_DATA : ClearDataMode.CLEAR_SINGLE_DATA;
 		Data d = Writes.run(p, "set data type " + dt.getDisplayName() + " at " + Fmt.addr(a),
 			() -> DataUtilities.createData(p, a, dt, -1, mode));
 		Map<String, Object> out = new LinkedHashMap<>();
@@ -355,7 +380,8 @@ public final class WriteTools {
 				// The generated parser reports syntax errors as TokenMgrError too.
 				throw new ToolException("C parse error: " + e.getMessage());
 			}
-			for (Map<String, DataType> m : List.of(parser.getComposites(), parser.getEnums(), parser.getTypes())) {
+			for (Map<String, DataType> m : List.of(parser.getComposites(), parser.getEnums(),
+				parser.getTypes())) {
 				for (DataType dt : m.values()) {
 					DataType resolved = p.getDataTypeManager().getDataType(dt.getDataTypePath());
 					created.add((resolved != null ? resolved : dt).getPathName());
@@ -384,11 +410,13 @@ public final class WriteTools {
 				throw new ToolException("Each operation needs a 'tool' name and an 'args' object.");
 			}
 			if (!BATCHABLE.contains(tool)) {
-				throw new ToolException("'" + tool + "' cannot be used in batch_annotate. Allowed: " +
-					String.join(", ", BATCHABLE));
+				throw new ToolException(
+					"'" + tool + "' cannot be used in batch_annotate. Allowed: " +
+						String.join(", ", BATCHABLE));
 			}
 			Map<String, Object> opArgs = m.get("args") instanceof Map<?, ?> am
-					? new LinkedHashMap<>((Map<String, Object>) am) : new LinkedHashMap<>();
+					? new LinkedHashMap<>((Map<String, Object>) am)
+					: new LinkedHashMap<>();
 			opArgs.put("program", p.getDomainFile().getPathname());
 			Map<String, Object> op = new LinkedHashMap<>();
 			op.put("tool", tool);
@@ -403,12 +431,14 @@ public final class WriteTools {
 				ToolDef def = registry.find((String) op.get("tool"));
 				registry.policy().check(def);
 				try {
-					ToolResult r = def.handler().call(new ToolArgs((Map<String, Object>) op.get("args")));
+					ToolResult r =
+						def.handler().call(new ToolArgs((Map<String, Object>) op.get("args")));
 					results.add(com.google.gson.JsonParser.parseString(r.text()));
 				}
 				catch (ToolException e) {
-					throw new ToolException("Operation " + i + " (" + op.get("tool") + ") failed, " +
-						"so no edits were applied: " + e.getMessage());
+					throw new ToolException(
+						"Operation " + i + " (" + op.get("tool") + ") failed, " +
+							"so no edits were applied: " + e.getMessage());
 				}
 				i++;
 			}

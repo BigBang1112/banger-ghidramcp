@@ -25,14 +25,16 @@ import ghidra.util.task.TaskMonitor;
  */
 public final class DiffReport {
 
-	public record Options(boolean includeThunks, int maxChanged, int maxListed, boolean includeDiffs) {
+	public record Options(boolean includeThunks, int maxChanged, int maxListed,
+			boolean includeDiffs) {
 		public static final Options DEFAULTS = new Options(false, 50, 200, false);
 	}
 
 	private DiffReport() {
 	}
 
-	public static Map<String, Object> build(VTSessionDB s, DecompilerPool pool, Options opt, TaskMonitor monitor)
+	public static Map<String, Object> build(VTSessionDB s, DecompilerPool pool, Options opt,
+			TaskMonitor monitor)
 			throws CancelledException {
 		Program src = s.getSourceProgram();
 		Program dst = s.getDestinationProgram();
@@ -85,7 +87,8 @@ public final class DiffReport {
 				row.put("match", Fmt.addr(e.getKey()) + "->" + Fmt.addr(e.getValue()));
 				row.put("source", sf.getName(true));
 				row.put("destination", df.getName(true));
-				row.put("size", sf.getBody().getNumAddresses() + "->" + df.getBody().getNumAddresses());
+				row.put("size",
+					sf.getBody().getNumAddresses() + "->" + df.getBody().getNumAddresses());
 				row.putAll(res.detail());
 				if (Boolean.TRUE.equals(res.detail().get("signature_changed"))) {
 					signatureChanged++;
@@ -106,7 +109,8 @@ public final class DiffReport {
 		counts.forEach((k, v) -> {
 			// Each profile reports only the classes it can produce.
 			boolean crossKind = k == ChangeClassifier.Kind.CONSISTENT;
-			boolean codeKind = k != ChangeClassifier.Kind.CONSISTENT && k != ChangeClassifier.Kind.CHANGED;
+			boolean codeKind =
+				k != ChangeClassifier.Kind.CONSISTENT && k != ChangeClassifier.Kind.CHANGED;
 			if (cls.crossArchitecture() ? !codeKind : !crossKind) {
 				summary.put(k.key(), v);
 			}
@@ -148,7 +152,8 @@ public final class DiffReport {
 		return o instanceof Set<?> set ? set.size() : 0;
 	}
 
-	private static List<Map<String, Object>> unmatched(Program p, Set<Address> matched, Options opt) {
+	private static List<Map<String, Object>> unmatched(Program p, Set<Address> matched,
+			Options opt) {
 		List<Map<String, Object>> out = new ArrayList<>();
 		for (Function f : p.getFunctionManager().getFunctions(true)) {
 			if (matched.contains(f.getEntryPoint()) || (!opt.includeThunks() && f.isThunk())) {
@@ -171,23 +176,53 @@ public final class DiffReport {
 	public static String markdown(Map<String, Object> r) {
 		Map<String, Object> s = (Map<String, Object>) r.get("summary");
 		StringBuilder sb = new StringBuilder();
-		sb.append("# Patch diff: ").append(r.get("source")).append(" → ").append(r.get("destination")).append("\n\n");
+		sb.append("# Patch diff: ")
+				.append(r.get("source"))
+				.append(" → ")
+				.append(r.get("destination"))
+				.append("\n\n");
 		if (Boolean.TRUE.equals(r.get("cross_architecture"))) {
 			sb.append(r.get("note")).append("\n\n");
-			sb.append("| Matched | Consistent | Changed | Renamed | Only in source | Only in destination |\n");
+			sb.append(
+				"| Matched | Consistent | Changed | Renamed | Only in source | Only in destination |\n");
 			sb.append("|---|---|---|---|---|---|\n");
-			sb.append("| ").append(s.get("matched")).append(" | ").append(s.get("consistent")).append(" | ")
-					.append(s.get("changed")).append(" | ").append(s.get("renamed")).append(" | ")
-					.append(s.get("only_in_source")).append(" | ").append(s.get("only_in_destination")).append(" |\n\n");
+			sb.append("| ")
+					.append(s.get("matched"))
+					.append(" | ")
+					.append(s.get("consistent"))
+					.append(" | ")
+					.append(s.get("changed"))
+					.append(" | ")
+					.append(s.get("renamed"))
+					.append(" | ")
+					.append(s.get("only_in_source"))
+					.append(" | ")
+					.append(s.get("only_in_destination"))
+					.append(" |\n\n");
 		}
 		else {
-			sb.append("| Matched | Identical | Relocated only | Codegen only | Changed | Signature changed | Renamed | Only in old | Only in new |\n");
+			sb.append(
+				"| Matched | Identical | Relocated only | Codegen only | Changed | Signature changed | Renamed | Only in old | Only in new |\n");
 			sb.append("|---|---|---|---|---|---|---|---|---|\n");
-			sb.append("| ").append(s.get("matched")).append(" | ").append(s.get("identical")).append(" | ")
-					.append(s.get("relocated_only")).append(" | ").append(s.get("codegen_only")).append(" | ")
-					.append(s.get("changed")).append(" | ").append(s.get("signature_changed")).append(" | ")
-					.append(s.get("renamed")).append(" | ").append(s.get("only_in_source")).append(" | ")
-					.append(s.get("only_in_destination")).append(" |\n\n");
+			sb.append("| ")
+					.append(s.get("matched"))
+					.append(" | ")
+					.append(s.get("identical"))
+					.append(" | ")
+					.append(s.get("relocated_only"))
+					.append(" | ")
+					.append(s.get("codegen_only"))
+					.append(" | ")
+					.append(s.get("changed"))
+					.append(" | ")
+					.append(s.get("signature_changed"))
+					.append(" | ")
+					.append(s.get("renamed"))
+					.append(" | ")
+					.append(s.get("only_in_source"))
+					.append(" | ")
+					.append(s.get("only_in_destination"))
+					.append(" |\n\n");
 		}
 
 		List<Map<String, Object>> changed = (List<Map<String, Object>>) r.get("changed");
@@ -198,12 +233,21 @@ public final class DiffReport {
 				if (!c.get("source").equals(c.get("destination"))) {
 					sb.append(" (was ").append(c.get("source")).append(")");
 				}
-				sb.append(" `").append(c.get("match")).append("` size ").append(c.get("size"))
-						.append(", +").append(c.getOrDefault("lines_added", 0)).append("/-")
-						.append(c.getOrDefault("lines_removed", 0)).append(" lines");
+				sb.append(" `")
+						.append(c.get("match"))
+						.append("` size ")
+						.append(c.get("size"))
+						.append(", +")
+						.append(c.getOrDefault("lines_added", 0))
+						.append("/-")
+						.append(c.getOrDefault("lines_removed", 0))
+						.append(" lines");
 				if (Boolean.TRUE.equals(c.get("signature_changed"))) {
-					sb.append(", signature `").append(c.get("source_signature")).append("` → `")
-							.append(c.get("destination_signature")).append('`');
+					sb.append(", signature `")
+							.append(c.get("source_signature"))
+							.append("` → `")
+							.append(c.get("destination_signature"))
+							.append('`');
 				}
 				appendSet(sb, "calls added", c.get("calls_added"));
 				appendSet(sb, "calls removed", c.get("calls_removed"));
@@ -219,7 +263,11 @@ public final class DiffReport {
 		if (!renamed.isEmpty()) {
 			sb.append("## Renamed\n\n");
 			for (Map<String, Object> m : renamed) {
-				sb.append("- ").append(m.get("source")).append(" → ").append(m.get("destination")).append('\n');
+				sb.append("- ")
+						.append(m.get("source"))
+						.append(" → ")
+						.append(m.get("destination"))
+						.append('\n');
 			}
 			sb.append('\n');
 		}
@@ -243,8 +291,13 @@ public final class DiffReport {
 		}
 		sb.append("## ").append(title).append("\n\n");
 		for (Map<String, Object> m : rows) {
-			sb.append("- ").append(m.get("name")).append(" `").append(m.get("address")).append("` (")
-					.append(m.get("size")).append(" bytes)\n");
+			sb.append("- ")
+					.append(m.get("name"))
+					.append(" `")
+					.append(m.get("address"))
+					.append("` (")
+					.append(m.get("size"))
+					.append(" bytes)\n");
 		}
 		sb.append('\n');
 	}

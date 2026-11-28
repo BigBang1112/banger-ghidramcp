@@ -73,7 +73,8 @@ public class BangerVTableSlotProgramCorrelatorFactory extends VTAbstractProgramC
 	}
 
 	@Override
-	protected VTProgramCorrelator doCreateCorrelator(Program src, AddressSetView srcSet, Program dst,
+	protected VTProgramCorrelator doCreateCorrelator(Program src, AddressSetView srcSet,
+			Program dst,
 			AddressSetView dstSet, VTOptions options) {
 		return new Correlator(src, srcSet, dst, dstSet, options);
 	}
@@ -102,11 +103,13 @@ public class BangerVTableSlotProgramCorrelatorFactory extends VTAbstractProgramC
 			String n = s.getName();
 			boolean ms = MSVC.matcher(n).matches();
 			boolean gnu = !ms && ITANIUM.matcher(n).matches();
-			if (!ms && !gnu || s.getAddress().isExternalAddress() || !s.getAddress().isMemoryAddress()) {
+			if (!ms && !gnu || s.getAddress().isExternalAddress() ||
+				!s.getAddress().isMemoryAddress()) {
 				continue;
 			}
 			String key = gnu && n.startsWith("_ZTV") ? n.substring(4)
-					: nn.normalize(s.getParentNamespace().getName(true)) + "::" + n.replace("`", "").replace("'", "");
+					: nn.normalize(s.getParentNamespace().getName(true)) + "::" +
+						n.replace("`", "").replace("'", "");
 			// Prefer the longest (most specific) key at an address, e.g. PDB over RTTI spelling.
 			found.merge(s.getAddress(), key, (a, b) -> a.length() >= b.length() ? a : b);
 			itanium.put(s.getAddress(), gnu);
@@ -119,7 +122,8 @@ public class BangerVTableSlotProgramCorrelatorFactory extends VTAbstractProgramC
 			int n = ordinal.merge(key, 1, Integer::sum);
 			List<Function> slots = slots(p, a, itanium.get(a));
 			if (!slots.isEmpty()) {
-				out.add(new VTable(a, n == 1 ? key : key + "#" + n, slots, p.getDefaultPointerSize()));
+				out.add(
+					new VTable(a, n == 1 ? key : key + "#" + n, slots, p.getDefaultPointerSize()));
 			}
 		}
 		return out;
@@ -160,7 +164,8 @@ public class BangerVTableSlotProgramCorrelatorFactory extends VTAbstractProgramC
 			}
 			Address target = pointerAt(p, mem, slot, ptr);
 			MemoryBlock b = target == null ? null : mem.getBlock(target);
-			if (b == null || !b.isExecute() && p.getFunctionManager().getFunctionAt(target) == null) {
+			if (b == null ||
+				!b.isExecute() && p.getFunctionManager().getFunctionAt(target) == null) {
 				if (count < 0) {
 					break; // walked past the end
 				}
@@ -202,7 +207,8 @@ public class BangerVTableSlotProgramCorrelatorFactory extends VTAbstractProgramC
 	}
 
 	static final class Correlator extends VTAbstractProgramCorrelator {
-		Correlator(Program src, AddressSetView srcSet, Program dst, AddressSetView dstSet, ToolOptions options) {
+		Correlator(Program src, AddressSetView srcSet, Program dst, AddressSetView dstSet,
+				ToolOptions options) {
 			super(src, srcSet, dst, dstSet, options);
 		}
 
@@ -212,7 +218,8 @@ public class BangerVTableSlotProgramCorrelatorFactory extends VTAbstractProgramC
 		}
 
 		@Override
-		protected void doCorrelate(VTMatchSet matchSet, TaskMonitor monitor) throws CancelledException {
+		protected void doCorrelate(VTMatchSet matchSet, TaskMonitor monitor)
+				throws CancelledException {
 			boolean data = getOptions().getBoolean(INCLUDE_DATA, true);
 			boolean allowDifferent = getOptions().getBoolean(ALLOW_DIFFERENT_LENGTHS, false);
 			monitor.setMessage("Finding source vtables");
@@ -235,8 +242,9 @@ public class BangerVTableSlotProgramCorrelatorFactory extends VTAbstractProgramC
 				}
 				if (data && getSourceAddressSet().contains(s.address()) &&
 					getDestinationAddressSet().contains(d.address())) {
-					matchSet.addMatch(info(matchSet, s.address(), s.length(), d.address(), d.length(),
-						VTAssociationType.DATA, 1.0, 10.0));
+					matchSet.addMatch(
+						info(matchSet, s.address(), s.length(), d.address(), d.length(),
+							VTAssociationType.DATA, 1.0, 10.0));
 				}
 				// With different counts only the common prefix (inherited slots) is compared.
 				int n = Math.min(s.slots().size(), d.slots().size());
@@ -265,9 +273,11 @@ public class BangerVTableSlotProgramCorrelatorFactory extends VTAbstractProgramC
 					!getDestinationAddressSet().contains(df.getEntryPoint())) {
 					continue;
 				}
-				matchSet.addMatch(info(matchSet, sf.getEntryPoint(), (int) sf.getBody().getNumAddresses(),
-					df.getEntryPoint(), (int) df.getBody().getNumAddresses(), VTAssociationType.FUNCTION, 1.0,
-					only.getValue()));
+				matchSet.addMatch(
+					info(matchSet, sf.getEntryPoint(), (int) sf.getBody().getNumAddresses(),
+						df.getEntryPoint(), (int) df.getBody().getNumAddresses(),
+						VTAssociationType.FUNCTION, 1.0,
+						only.getValue()));
 			}
 		}
 

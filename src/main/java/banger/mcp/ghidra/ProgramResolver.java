@@ -77,7 +77,8 @@ public final class ProgramResolver implements AutoCloseable {
 			return p;
 		}
 		catch (Exception e) {
-			throw new ToolException("Could not open '" + df.getPathname() + "': " + e.getMessage(), e);
+			throw new ToolException("Could not open '" + df.getPathname() + "': " + e.getMessage(),
+				e);
 		}
 	}
 
@@ -94,7 +95,8 @@ public final class ProgramResolver implements AutoCloseable {
 			throw new ToolException("No program is open. Pass 'program' (a project path from " +
 				"list_programs), or open one in Ghidra.");
 		}
-		StringBuilder sb = new StringBuilder("Several programs are open; pass 'program' as one of:");
+		StringBuilder sb =
+			new StringBuilder("Several programs are open; pass 'program' as one of:");
 		open.forEach(p -> sb.append("\n  ").append(p.getDomainFile().getPathname()));
 		throw new ToolException(sb.toString());
 	}
@@ -117,7 +119,8 @@ public final class ProgramResolver implements AutoCloseable {
 			throw new ToolException("No program '" + name + "' in project " + project.getName() +
 				". Use list_programs to see the available paths.");
 		}
-		StringBuilder sb = new StringBuilder("'" + name + "' matches several programs; pass the full path:");
+		StringBuilder sb =
+			new StringBuilder("'" + name + "' matches several programs; pass the full path:");
 		hits.forEach(df -> sb.append("\n  ").append(df.getPathname()));
 		throw new ToolException(sb.toString());
 	}

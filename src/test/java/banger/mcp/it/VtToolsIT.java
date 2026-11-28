@@ -57,10 +57,13 @@ class VtToolsIT {
 	@Order(1)
 	void annotateTheOldBuildAndCreateASession() {
 		// The analyst's work in v1 that should carry over to v2.
-		obj("rename", Map.of("program", "vt_v1.exe", "target", "fixture::pick_color", "new_name", "fixture::color_for_index"));
-		obj("set_comment", Map.of("program", "vt_v1.exe", "target", "fixture::parse_packet", "comment", "Parses the BANG header (v1 notes)"));
+		obj("rename", Map.of("program", "vt_v1.exe", "target", "fixture::pick_color", "new_name",
+			"fixture::color_for_index"));
+		obj("set_comment", Map.of("program", "vt_v1.exe", "target", "fixture::parse_packet",
+			"comment", "Parses the BANG header (v1 notes)"));
 
-		JsonObject info = obj("vt_create_session", Map.of("source", "vt_v1.exe", "destination", "vt_v2.exe", "name", "it_session"));
+		JsonObject info = obj("vt_create_session",
+			Map.of("source", "vt_v1.exe", "destination", "vt_v2.exe", "name", "it_session"));
 		assertEquals("/it_session", info.get("session").getAsString());
 		assertEquals("/vt_v2.exe", info.get("destination").getAsString());
 		assertTrue(obj("vt_list_sessions", Map.of()).toString().contains("/it_session"));
@@ -69,15 +72,20 @@ class VtToolsIT {
 	@Test
 	@Order(2)
 	void correlatorsRunAsJobs() {
-		JsonObject byName = obj("vt_run_correlator", Map.of("session", "it_session", "correlator", "Exact Symbol Name Match"));
+		JsonObject byName = obj("vt_run_correlator",
+			Map.of("session", "it_session", "correlator", "Exact Symbol Name Match"));
 		assertEquals("done", byName.get("state").getAsString(), byName.toString());
 		assertTrue(byName.getAsJsonObject("result").get("matches").getAsInt() > 50);
 
 		// Substring names work when unique.
-		JsonObject byBytes = obj("vt_run_correlator", Map.of("session", "it_session", "correlator", "function bytes"));
-		assertEquals("Exact Function Bytes Match", byBytes.getAsJsonObject("result").get("correlator").getAsString());
+		JsonObject byBytes = obj("vt_run_correlator",
+			Map.of("session", "it_session", "correlator", "function bytes"));
+		assertEquals("Exact Function Bytes Match",
+			byBytes.getAsJsonObject("result").get("correlator").getAsString());
 
-		assertTrue(s.callRaw("vt_run_correlator", Map.of("correlator", "symbol name")).text().contains("Ambiguous"));
+		assertTrue(s.callRaw("vt_run_correlator", Map.of("correlator", "symbol name"))
+				.text()
+				.contains("Ambiguous"));
 		JsonObject status = obj("job_status", Map.of("job_id", byName.get("job_id").getAsString()));
 		assertEquals("done", status.get("state").getAsString());
 	}
@@ -85,8 +93,9 @@ class VtToolsIT {
 	@Test
 	@Order(3)
 	void matchesFindChangedAndRenamedFunctions() {
-		JsonArray rows = obj("vt_matches", Map.of("type", "function", "query", "fixture", "unique", true, "limit", 200))
-				.getAsJsonArray("matches");
+		JsonArray rows = obj("vt_matches",
+			Map.of("type", "function", "query", "fixture", "unique", true, "limit", 200))
+					.getAsJsonArray("matches");
 		JsonObject checksum = findMatch(rows, "fixture::checksum");
 		assertEquals("Exact Symbol Name Match", checksum.get("correlator").getAsString());
 		checksumMatch = checksum.get("match").getAsString();
@@ -97,7 +106,8 @@ class VtToolsIT {
 		assertEquals("Exact Function Bytes Match", color.get("correlator").getAsString());
 		colorMatch = color.get("match").getAsString();
 
-		JsonObject filtered = obj("vt_matches", Map.of("correlator", "bytes", "min_similarity", "0.99"));
+		JsonObject filtered =
+			obj("vt_matches", Map.of("correlator", "bytes", "min_similarity", "0.99"));
 		assertTrue(filtered.get("total").getAsInt() >= 1);
 	}
 
@@ -117,15 +127,28 @@ class VtToolsIT {
 	@Test
 	@Order(5)
 	void acceptRejectAndClear() {
-		JsonObject acc = obj("vt_set_status", Map.of("action", "accept", "matches", List.of(checksumMatch, colorMatch)));
+		JsonObject acc = obj("vt_set_status",
+			Map.of("action", "accept", "matches", List.of(checksumMatch, colorMatch)));
 		assertEquals(2, acc.get("accepted").getAsInt(), acc.toString());
 
-		String other = obj("vt_matches", Map.of("type", "function", "status", "available", "limit", 1))
-				.getAsJsonArray("matches").get(0).getAsJsonObject().get("match").getAsString();
-		assertEquals(1, obj("vt_set_status", Map.of("action", "reject", "matches", List.of(other))).get("rejected").getAsInt());
-		assertEquals(1, obj("vt_set_status", Map.of("action", "clear", "matches", List.of(other))).get("cleared").getAsInt());
+		String other =
+			obj("vt_matches", Map.of("type", "function", "status", "available", "limit", 1))
+					.getAsJsonArray("matches")
+					.get(0)
+					.getAsJsonObject()
+					.get("match")
+					.getAsString();
+		assertEquals(1,
+			obj("vt_set_status", Map.of("action", "reject", "matches", List.of(other)))
+					.get("rejected")
+					.getAsInt());
+		assertEquals(1,
+			obj("vt_set_status", Map.of("action", "clear", "matches", List.of(other)))
+					.get("cleared")
+					.getAsInt());
 
-		ToolResult bulk = s.callRaw("vt_set_status", Map.of("action", "clear", "filter", Map.of("status", "accepted")));
+		ToolResult bulk = s.callRaw("vt_set_status",
+			Map.of("action", "clear", "filter", Map.of("status", "accepted")));
 		assertTrue(bulk.isError() && bulk.text().contains("destructive"), bulk.text());
 
 		JsonObject info = obj("vt_session_info", Map.of());
@@ -135,7 +158,8 @@ class VtToolsIT {
 	@Test
 	@Order(6)
 	void markupCarriesTheAnnotationsOverAndUndoes() {
-		JsonObject r = obj("vt_apply_markup", Map.of("matches", List.of(colorMatch), "markup", "function_name", "mode", "replace"));
+		JsonObject r = obj("vt_apply_markup",
+			Map.of("matches", List.of(colorMatch), "markup", "function_name", "mode", "replace"));
 		assertEquals(1, r.getAsJsonObject("applied").get("function_name").getAsInt(), r.toString());
 		String dstAddr = colorMatch.split("->")[1];
 		JsonObject dst = obj("get_function", Map.of("program", "vt_v2.exe", "target", dstAddr));
@@ -144,16 +168,23 @@ class VtToolsIT {
 		// The session is tied to the destination's undo history, so MCP undo reverts markup too.
 		obj("undo", Map.of("program", "vt_v2.exe"));
 		assertEquals("fixture::choose_color",
-			obj("get_function", Map.of("program", "vt_v2.exe", "target", dst.get("address").getAsString())).get("name").getAsString());
+			obj("get_function",
+				Map.of("program", "vt_v2.exe", "target", dst.get("address").getAsString()))
+						.get("name")
+						.getAsString());
 
 		// Default mode keeps the developer's real name but adds the analyst's comments.
-		obj("vt_set_status", Map.of("action", "accept", "filter", Map.of("query", "parse_packet", "type", "function", "correlator", "Exact Symbol")));
+		obj("vt_set_status", Map.of("action", "accept", "filter",
+			Map.of("query", "parse_packet", "type", "function", "correlator", "Exact Symbol")));
 		JsonObject all = obj("vt_apply_markup", Map.of("markup", "function_name,comments"));
 		assertTrue(all.getAsJsonObject("applied").has("plate_comment"), all.toString());
-		JsonObject pp = obj("get_function", Map.of("program", "vt_v2.exe", "target", "fixture::parse_packet"));
+		JsonObject pp =
+			obj("get_function", Map.of("program", "vt_v2.exe", "target", "fixture::parse_packet"));
 		assertTrue(pp.get("plate_comment").getAsString().contains("v1 notes"), pp.toString());
 		assertEquals("fixture::choose_color",
-			obj("get_function", Map.of("program", "vt_v2.exe", "target", "fixture::choose_color")).get("name").getAsString());
+			obj("get_function", Map.of("program", "vt_v2.exe", "target", "fixture::choose_color"))
+					.get("name")
+					.getAsString());
 	}
 
 	@Test

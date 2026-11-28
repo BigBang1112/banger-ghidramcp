@@ -10,7 +10,8 @@ public final class GhidraContext implements AutoCloseable {
 	private final ProgramResolver programs;
 	private final DecompilerPool decompilers = new DecompilerPool();
 	private final Jobs jobs = new Jobs();
-	private final java.util.Map<Class<?>, AutoCloseable> extensions = new java.util.LinkedHashMap<>();
+	private final java.util.Map<Class<?>, AutoCloseable> extensions =
+		new java.util.LinkedHashMap<>();
 	private volatile ToolPolicy policy = ToolPolicy.DEFAULT;
 
 	public GhidraContext(GhidraEnv env) {
@@ -46,7 +47,8 @@ public final class GhidraContext implements AutoCloseable {
 	 * and closed with the context.
 	 */
 	@SuppressWarnings("unchecked")
-	public synchronized <T extends AutoCloseable> T service(Class<T> type, java.util.function.Supplier<T> create) {
+	public synchronized <T extends AutoCloseable> T service(Class<T> type,
+			java.util.function.Supplier<T> create) {
 		return (T) extensions.computeIfAbsent(type, k -> create.get());
 	}
 

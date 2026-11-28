@@ -47,7 +47,8 @@ class VtCrossArchIT {
 
 	@BeforeAll
 	static void setUp() throws Exception {
-		assumeTrue(GhidraFixture.Flavor.MSVC_CROSS.available(), "x86 MSVC fixture not built (build-msvc.bat)");
+		assumeTrue(GhidraFixture.Flavor.MSVC_CROSS.available(),
+			"x86 MSVC fixture not built (build-msvc.bat)");
 		s = GhidraFixture.get().pair("xa", GhidraFixture.Flavor.MSVC_CROSS);
 		truth = truth(program(X64), program(X86));
 		inverse = new HashMap<>();
@@ -64,7 +65,8 @@ class VtCrossArchIT {
 
 	private static JsonObject finished(JsonObject job) {
 		if (!"done".equals(job.get("state").getAsString())) {
-			job = obj("job_status", Map.of("job_id", job.get("job_id").getAsString(), "wait_seconds", 60));
+			job = obj("job_status",
+				Map.of("job_id", job.get("job_id").getAsString(), "wait_seconds", 60));
 		}
 		assertEquals("done", job.get("state").getAsString(), job.toString());
 		return job.getAsJsonObject("result");
@@ -91,13 +93,15 @@ class VtCrossArchIT {
 		assertTrue(run.get("matches").getAsInt() > 0, run.toString());
 		List<String> matched = checkPrecision("xa_vtables", "VTable Slot");
 		// (Shape is abstract and never constructed, so MSVC emits no vtable for it.)
-		for (String m : List.of("fixture::Rectangle::area", "fixture::Rectangle::kind", "fixture::Circle::area",
+		for (String m : List.of("fixture::Rectangle::area", "fixture::Rectangle::kind",
+			"fixture::Circle::area",
 			"fixture::Circle::kind", "fixture::Rectangle::`scalar_deleting_destructor'",
 			"fixture::Circle::`scalar_deleting_destructor'")) {
 			assertTrue(matched.contains(m), m + " not matched by vtable slots: " + matched);
 		}
 		// The vtables themselves are data matches.
-		JsonObject data = obj("vt_matches", Map.of("session", "xa_vtables", "type", "data", "limit", 100));
+		JsonObject data =
+			obj("vt_matches", Map.of("session", "xa_vtables", "type", "data", "limit", 100));
 		assertTrue(data.toString().contains("vftable"), data.toString());
 	}
 
@@ -105,8 +109,9 @@ class VtCrossArchIT {
 	@Order(3)
 	void stringReferencesAlone() {
 		obj("vt_create_session", Map.of("source", X64, "destination", X86, "name", "xa_strings"));
-		finished(obj("vt_run_correlator", Map.of("session", "xa_strings", "correlator", "String Reference Match",
-			"wait_seconds", 60)));
+		finished(obj("vt_run_correlator",
+			Map.of("session", "xa_strings", "correlator", "String Reference Match",
+				"wait_seconds", 60)));
 		List<String> matched = checkPrecision("xa_strings", "String Reference");
 		for (String m : List.of("fixture::parse_packet", "fixture::sum_nodes", "main")) {
 			assertTrue(matched.contains(m), m + " not matched by strings: " + matched);
@@ -117,8 +122,10 @@ class VtCrossArchIT {
 	@Order(4)
 	void mangledNamesMatchAcrossArchitectures() {
 		obj("vt_create_session", Map.of("source", X64, "destination", X86, "name", "xa_mangled"));
-		finished(obj("vt_run_correlator", Map.of("session", "xa_mangled", "correlator", "Exact Mangled Name Match",
-			"options", Map.of(BangerMangledNameProgramCorrelatorFactory.CROSS_ARCH, true), "wait_seconds", 60)));
+		finished(obj("vt_run_correlator",
+			Map.of("session", "xa_mangled", "correlator", "Exact Mangled Name Match",
+				"options", Map.of(BangerMangledNameProgramCorrelatorFactory.CROSS_ARCH, true),
+				"wait_seconds", 60)));
 		List<String> matched = checkPrecision("xa_mangled", "Mangled");
 		// Overloads differ only in their signatures, which are mangled differently on x64 and x86.
 		long scales = matched.stream().filter(n -> n.equals("fixture::scale")).count();
@@ -133,11 +140,15 @@ class VtCrossArchIT {
 		System.out.println("xa pipeline steps: " + r.get("steps"));
 		assertEquals("cross_arch", r.get("profile").getAsString());
 		Set<String> steps = new HashSet<>();
-		r.getAsJsonArray("steps").forEach(e -> steps.add(e.getAsJsonObject().get("step").getAsString()));
-		assertFalse(steps.contains("exact_bytes") || steps.contains("exact_instructions"), steps.toString());
-		assertTrue(steps.contains("vtable_slots") && steps.contains("string_references"), steps.toString());
+		r.getAsJsonArray("steps")
+				.forEach(e -> steps.add(e.getAsJsonObject().get("step").getAsString()));
+		assertFalse(steps.contains("exact_bytes") || steps.contains("exact_instructions"),
+			steps.toString());
+		assertTrue(steps.contains("vtable_slots") && steps.contains("string_references"),
+			steps.toString());
 
-		JsonArray accepted = all("xa_session", Map.of("status", "accepted", "type", "function", "unique", true));
+		JsonArray accepted =
+			all("xa_session", Map.of("status", "accepted", "type", "function", "unique", true));
 		int correct = 0;
 		List<String> wrong = new ArrayList<>();
 		for (JsonElement e : accepted) {
@@ -150,8 +161,9 @@ class VtCrossArchIT {
 			}
 		}
 		double recall = (double) correct / truth.size();
-		System.out.println("xa pipeline: truth=" + truth.size() + " accepted=" + accepted.size() + " correct=" +
-			correct + " wrong=" + wrong.size() + " recall=" + recall);
+		System.out.println(
+			"xa pipeline: truth=" + truth.size() + " accepted=" + accepted.size() + " correct=" +
+				correct + " wrong=" + wrong.size() + " recall=" + recall);
 		assertTrue(wrong.isEmpty(), "wrong matches accepted: " + wrong);
 		assertTrue(recall >= 0.95, "recall " + recall + " (" + correct + "/" + truth.size() + ")");
 	}
@@ -159,15 +171,18 @@ class VtCrossArchIT {
 	@Test
 	@Order(6)
 	void diffReportComparesCallsAndStringsOnly() {
-		JsonObject r = finished(obj("vt_diff_report", Map.of("session", "xa_session", "format", "json",
-			"wait_seconds", 60)));
+		JsonObject r =
+			finished(obj("vt_diff_report", Map.of("session", "xa_session", "format", "json",
+				"wait_seconds", 60)));
 		JsonObject summary = r.getAsJsonObject("summary");
-		System.out.println("xa diff summary: " + summary + " changed: " + Fmt.clip(r.get("changed").toString(), 2000));
+		System.out.println("xa diff summary: " + summary + " changed: " +
+			Fmt.clip(r.get("changed").toString(), 2000));
 		assertTrue(r.get("cross_architecture").getAsBoolean(), r.toString());
 		assertFalse(summary.has("identical") || summary.has("codegen_only"), summary.toString());
 		assertTrue(summary.get("consistent").getAsInt() > 0, summary.toString());
 		String changed = r.getAsJsonArray("changed").toString();
-		for (String f : List.of("fixture::checksum", "fixture::parse_packet", "fixture::sum_nodes")) {
+		for (String f : List.of("fixture::checksum", "fixture::parse_packet",
+			"fixture::sum_nodes")) {
 			assertFalse(changed.contains("\"" + f + "\""), f + " reported as changed: " + changed);
 		}
 		String md = s.call("vt_diff_report", Map.of("session", "xa_session", "wait_seconds", 60));
@@ -177,20 +192,33 @@ class VtCrossArchIT {
 	@Test
 	@Order(7)
 	void markupTransfersNamesButNotCallingConventions() {
-		obj("rename", Map.of("program", X64, "target", "fixture::sum_nodes", "new_name", "fixture::sum_list"));
-		obj("set_comment", Map.of("program", X64, "target", "fixture::sum_list", "comment", "Sums a linked list (x64 notes)"));
+		obj("rename", Map.of("program", X64, "target", "fixture::sum_nodes", "new_name",
+			"fixture::sum_list"));
+		obj("set_comment", Map.of("program", X64, "target", "fixture::sum_list", "comment",
+			"Sums a linked list (x64 notes)"));
 		Function before = function(program(X86), "fixture::sum_nodes");
 		String convention = before.getCallingConventionName();
-		String match = obj("vt_matches", Map.of("session", "xa_session", "query", "sum_list", "status", "accepted",
-			"type", "function")).getAsJsonArray("matches").get(0).getAsJsonObject().get("match").getAsString();
-		JsonObject r = obj("vt_apply_markup", Map.of("session", "xa_session", "matches", List.of(match), "mode", "replace"));
+		String match = obj("vt_matches",
+			Map.of("session", "xa_session", "query", "sum_list", "status", "accepted",
+				"type", "function")).getAsJsonArray("matches")
+						.get(0)
+						.getAsJsonObject()
+						.get("match")
+						.getAsString();
+		JsonObject r = obj("vt_apply_markup",
+			Map.of("session", "xa_session", "matches", List.of(match), "mode", "replace"));
 		System.out.println("xa markup: " + r);
 		Function after = function(program(X86), "fixture::sum_list");
 		assertEquals(before.getEntryPoint(), after.getEntryPoint());
-		assertEquals(convention, after.getCallingConventionName(), "calling convention must stay the x86 one");
+		assertEquals(convention, after.getCallingConventionName(),
+			"calling convention must stay the x86 one");
 		assertTrue(String.valueOf(after.getComment()).contains("x64 notes") ||
-			String.valueOf(after.getProgram().getListing().getComment(ghidra.program.model.listing.CommentType.PLATE,
-				after.getEntryPoint())).contains("x64 notes"), "comment transferred");
+			String.valueOf(after.getProgram()
+					.getListing()
+					.getComment(ghidra.program.model.listing.CommentType.PLATE,
+						after.getEntryPoint()))
+					.contains("x64 notes"),
+			"comment transferred");
 	}
 
 	@Test
@@ -199,7 +227,8 @@ class VtCrossArchIT {
 		obj("define_types", Map.of("program", X64, "c_code",
 			"struct PortMe { void *p; int n; };\n" +
 				"struct PortOuter { int tag; struct PortMe inner; struct PortMe *link; };"));
-		JsonObject r = obj("vt_port_types", Map.of("session", "xa_session", "types", List.of("PortOuter")));
+		JsonObject r =
+			obj("vt_port_types", Map.of("session", "xa_session", "types", List.of("PortOuter")));
 		System.out.println("xa port: " + r);
 		Map<String, JsonObject> byName = new HashMap<>();
 		r.getAsJsonArray("composites").forEach(e -> {
@@ -207,7 +236,8 @@ class VtCrossArchIT {
 			byName.put(path.substring(path.lastIndexOf('/') + 1), e.getAsJsonObject());
 		});
 		assertEquals("16 -> 8", byName.get("PortMe").get("size").getAsString(), r.toString());
-		assertTrue(byName.get("PortMe").get("fields_moved").toString().contains("n 0x8 -> 0x4"), r.toString());
+		assertTrue(byName.get("PortMe").get("fields_moved").toString().contains("n 0x8 -> 0x4"),
+			r.toString());
 		assertEquals("32 -> 16", byName.get("PortOuter").get("size").getAsString(), r.toString());
 		String moved = byName.get("PortOuter").get("fields_moved").toString();
 		assertTrue(moved.contains("inner 0x8 -> 0x4") && moved.contains("link 0x18 -> 0xc"), moved);
@@ -215,15 +245,18 @@ class VtCrossArchIT {
 		assertTrue(type.contains("0x0004") && type.contains(" n"), type);
 
 		// Types the destination already has (from its PDB) are kept; a dry run touches nothing.
-		JsonObject kept = obj("vt_port_types", Map.of("session", "xa_session", "types", List.of("/PortMe")));
+		JsonObject kept =
+			obj("vt_port_types", Map.of("session", "xa_session", "types", List.of("/PortMe")));
 		assertTrue(kept.get("kept_existing").toString().contains("PortMe"), kept.toString());
-		JsonObject dry = obj("vt_port_types", Map.of("session", "xa_session", "types", List.of("PortOuter"),
-			"overwrite", true, "dry_run", true));
+		JsonObject dry =
+			obj("vt_port_types", Map.of("session", "xa_session", "types", List.of("PortOuter"),
+				"overwrite", true, "dry_run", true));
 		assertEquals(2, dry.getAsJsonArray("composites").size(), dry.toString());
 
 		// PDB structures are not packed (explicit offsets): re-laid out the same way.
-		JsonObject node = obj("vt_port_types", Map.of("session", "xa_session", "types", List.of("Node"),
-			"overwrite", true, "dry_run", true));
+		JsonObject node =
+			obj("vt_port_types", Map.of("session", "xa_session", "types", List.of("Node"),
+				"overwrite", true, "dry_run", true));
 		System.out.println("xa port Node: " + node);
 		JsonObject n = node.getAsJsonArray("composites").get(0).getAsJsonObject();
 		// The destination's own Node (under its own PDB category) is the one updated.
@@ -242,17 +275,26 @@ class VtCrossArchIT {
 			"signature", "int sum_list(ListHead *head)"));
 		Function before = function(program(X86), "fixture::sum_list");
 		String convention = before.getCallingConventionName();
-		String match = obj("vt_matches", Map.of("session", "xa_session", "query", "sum_list", "status", "accepted",
-			"type", "function")).getAsJsonArray("matches").get(0).getAsJsonObject().get("match").getAsString();
-		JsonObject r = obj("vt_apply_markup", Map.of("session", "xa_session", "matches", List.of(match),
-			"markup", "function_signature"));
+		String match = obj("vt_matches",
+			Map.of("session", "xa_session", "query", "sum_list", "status", "accepted",
+				"type", "function")).getAsJsonArray("matches")
+						.get(0)
+						.getAsJsonObject()
+						.get("match")
+						.getAsString();
+		JsonObject r =
+			obj("vt_apply_markup", Map.of("session", "xa_session", "matches", List.of(match),
+				"markup", "function_signature"));
 		System.out.println("xa signature markup: " + r);
-		assertEquals(1, r.getAsJsonObject("applied").get("function_signature").getAsInt(), r.toString());
+		assertEquals(1, r.getAsJsonObject("applied").get("function_signature").getAsInt(),
+			r.toString());
 		Function after = function(program(X86), "fixture::sum_list");
-		assertTrue(after.getPrototypeString(false, false).contains("ListHead *"), after.getPrototypeString(false, false));
+		assertTrue(after.getPrototypeString(false, false).contains("ListHead *"),
+			after.getPrototypeString(false, false));
 		assertEquals(convention, after.getCallingConventionName());
 		ghidra.program.model.data.DataType t = after.getParameter(0).getDataType();
-		ghidra.program.model.data.DataType head = ((ghidra.program.model.data.Pointer) t).getDataType();
+		ghidra.program.model.data.DataType head =
+			((ghidra.program.model.data.Pointer) t).getDataType();
 		assertEquals(4, t.getLength());
 		assertEquals(12, head.getLength(), "ListHead laid out for 32-bit");
 	}
@@ -284,8 +326,9 @@ class VtCrossArchIT {
 				wrong.add(row.toString());
 			}
 		}
-		System.out.println("xa " + correlator + ": " + rows.size() + " matches, " + names.size() + " confirmed, " +
-			wrong.size() + " wrong");
+		System.out.println(
+			"xa " + correlator + ": " + rows.size() + " matches, " + names.size() + " confirmed, " +
+				wrong.size() + " wrong");
 		assertTrue(wrong.isEmpty(), correlator + " wrong matches: " + wrong);
 		return names;
 	}
@@ -300,7 +343,8 @@ class VtCrossArchIT {
 			args.put("cursor", cursor);
 			JsonObject page = obj("vt_matches", args);
 			out.addAll(page.getAsJsonArray("matches"));
-			cursor = page.get("next_cursor").isJsonNull() ? null : page.get("next_cursor").getAsString();
+			cursor =
+				page.get("next_cursor").isJsonNull() ? null : page.get("next_cursor").getAsString();
 		}
 		return out;
 	}
@@ -316,7 +360,8 @@ class VtCrossArchIT {
 		byName(a, n).forEach((name, fs) -> {
 			List<Function> other = dst.get(name);
 			if (fs.size() == 1 && other != null && other.size() == 1) {
-				out.put(Fmt.addr(fs.get(0).getEntryPoint()), Fmt.addr(other.get(0).getEntryPoint()));
+				out.put(Fmt.addr(fs.get(0).getEntryPoint()),
+					Fmt.addr(other.get(0).getEntryPoint()));
 			}
 		});
 		Map<String, String> bySig = new HashMap<>();
@@ -324,7 +369,8 @@ class VtCrossArchIT {
 		for (Symbol sb : b.getSymbolTable().getAllSymbols(false)) {
 			if (sb.getName().startsWith("?") && sb.getName().contains("scale") &&
 				b.getFunctionManager().getFunctionAt(sb.getAddress()) != null) {
-				bySig.put(BangerMangledNameProgramCorrelatorFactory.crossArchKey(b, sb.getName(), db),
+				bySig.put(
+					BangerMangledNameProgramCorrelatorFactory.crossArchKey(b, sb.getName(), db),
 					Fmt.addr(sb.getAddress()));
 			}
 		}
@@ -332,7 +378,8 @@ class VtCrossArchIT {
 		for (Symbol sa : a.getSymbolTable().getAllSymbols(false)) {
 			if (sa.getName().startsWith("?") && sa.getName().contains("scale") &&
 				a.getFunctionManager().getFunctionAt(sa.getAddress()) != null) {
-				String d = bySig.get(BangerMangledNameProgramCorrelatorFactory.crossArchKey(a, sa.getName(), da));
+				String d = bySig.get(
+					BangerMangledNameProgramCorrelatorFactory.crossArchKey(a, sa.getName(), da));
 				if (d != null) {
 					out.put(Fmt.addr(sa.getAddress()), d);
 				}

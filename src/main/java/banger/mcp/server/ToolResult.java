@@ -11,7 +11,8 @@ import com.google.gson.GsonBuilder;
  */
 public record ToolResult(String text, boolean isError) {
 
-	private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().serializeNulls().create();
+	private static final Gson GSON =
+		new GsonBuilder().disableHtmlEscaping().serializeNulls().create();
 
 	public static ToolResult text(String text) {
 		return new ToolResult(text, false);

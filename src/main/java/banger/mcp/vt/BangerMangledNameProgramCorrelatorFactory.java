@@ -9,7 +9,6 @@ import java.util.regex.Pattern;
 import ghidra.app.util.demangler.DemangledObject;
 import ghidra.app.util.demangler.Demangler;
 import ghidra.app.util.demangler.MangledContext;
-
 import ghidra.feature.vt.api.main.VTProgramCorrelator;
 import ghidra.feature.vt.api.util.VTAbstractProgramCorrelatorFactory;
 import ghidra.feature.vt.api.util.VTOptions;
@@ -63,7 +62,8 @@ public class BangerMangledNameProgramCorrelatorFactory extends VTAbstractProgram
 	}
 
 	@Override
-	protected VTProgramCorrelator doCreateCorrelator(Program src, AddressSetView srcSet, Program dst,
+	protected VTProgramCorrelator doCreateCorrelator(Program src, AddressSetView srcSet,
+			Program dst,
 			AddressSetView dstSet, VTOptions options) {
 		return new Correlator(src, srcSet, dst, dstSet, options);
 	}
@@ -79,7 +79,11 @@ public class BangerMangledNameProgramCorrelatorFactory extends VTAbstractProgram
 				DemangledObject o = d.demangle(ctx);
 				if (o != null) {
 					String sig = ARCH_PARTS.matcher(o.getSignature(false)).replaceAll(" ");
-					return "x:" + sig.replaceAll("\\s+", " ").replace(" ,", ",").replace("( ", "(").replace(" )", ")").strip();
+					return "x:" + sig.replaceAll("\\s+", " ")
+							.replace(" ,", ",")
+							.replace("( ", "(")
+							.replace(" )", ")")
+							.strip();
 				}
 			}
 			catch (Exception e) {
@@ -90,14 +94,18 @@ public class BangerMangledNameProgramCorrelatorFactory extends VTAbstractProgram
 	}
 
 	public static List<Demangler> demanglers(Program p) {
-		return ClassSearcher.getInstances(Demangler.class).stream().filter(d -> d.canDemangle(p)).toList();
+		return ClassSearcher.getInstances(Demangler.class)
+				.stream()
+				.filter(d -> d.canDemangle(p))
+				.toList();
 	}
 
 	static final class Correlator extends SymbolEvidenceCorrelator {
 		private final boolean crossArch;
 		private final Map<Program, List<Demangler>> demanglers = new HashMap<>();
 
-		Correlator(Program src, AddressSetView srcSet, Program dst, AddressSetView dstSet, ToolOptions options) {
+		Correlator(Program src, AddressSetView srcSet, Program dst, AddressSetView dstSet,
+				ToolOptions options) {
 			super(src, srcSet, dst, dstSet, options);
 			crossArch = options.getBoolean(CROSS_ARCH, false);
 		}
@@ -110,7 +118,8 @@ public class BangerMangledNameProgramCorrelatorFactory extends VTAbstractProgram
 			}
 			if (crossArch && n.startsWith("?")) {
 				Program p = s.getProgram();
-				String k = crossArchKey(p, n, demanglers.computeIfAbsent(p, BangerMangledNameProgramCorrelatorFactory::demanglers));
+				String k = crossArchKey(p, n, demanglers.computeIfAbsent(p,
+					BangerMangledNameProgramCorrelatorFactory::demanglers));
 				if (k != null) {
 					return Set.of(normalizer.normalize(k));
 				}

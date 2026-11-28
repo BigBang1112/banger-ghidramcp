@@ -51,14 +51,16 @@ class WriteToolsIT {
 
 	@Test
 	void renameFunctionShowsUpEverywhereAndUndoes() {
-		JsonObject r = obj("rename", Map.of("target", "fixture::checksum", "new_name", "fixture::compute_checksum"));
+		JsonObject r = obj("rename",
+			Map.of("target", "fixture::checksum", "new_name", "fixture::compute_checksum"));
 		assertEquals("fixture::checksum", r.get("old_name").getAsString());
 		String addr = r.get("address").getAsString();
 		assertEquals("fixture::compute_checksum", fnName(addr));
 		assertTrue(s.call("decompile", Map.of("target", "main")).contains("compute_checksum"));
 
 		JsonObject u = obj("undo", Map.of());
-		assertTrue(u.get("undone").getAsString().startsWith("MCP: rename fixture::checksum"), u.toString());
+		assertTrue(u.get("undone").getAsString().startsWith("MCP: rename fixture::checksum"),
+			u.toString());
 		assertEquals("fixture::checksum", fnName(addr));
 	}
 
@@ -73,37 +75,52 @@ class WriteToolsIT {
 	@Test
 	void renameStringLabel() {
 		String addr = obj("search_strings", Map.of("query", "buffer too small"))
-				.getAsJsonArray("strings").get(0).getAsJsonObject().get("address").getAsString();
+				.getAsJsonArray("strings")
+				.get(0)
+				.getAsJsonObject()
+				.get("address")
+				.getAsString();
 		obj("rename", Map.of("target", addr, "new_name", "msg_too_small"));
-		assertEquals(addr, obj("get_symbol", Map.of("target", "msg_too_small")).get("address").getAsString());
+		assertEquals(addr,
+			obj("get_symbol", Map.of("target", "msg_too_small")).get("address").getAsString());
 	}
 
 	@Test
 	void commentsPlateAndEol() {
-		obj("set_comment", Map.of("target", "fixture::parse_packet", "comment", "Parses the wire header."));
+		obj("set_comment",
+			Map.of("target", "fixture::parse_packet", "comment", "Parses the wire header."));
 		assertEquals("Parses the wire header.",
-			obj("get_function", Map.of("target", "fixture::parse_packet")).get("plate_comment").getAsString());
+			obj("get_function", Map.of("target", "fixture::parse_packet")).get("plate_comment")
+					.getAsString());
 
-		String entry = obj("get_function", Map.of("target", "fixture::apply_twice")).get("address").getAsString();
-		obj("set_comment", Map.of("target", entry, "comment", "calls the lambda twice", "type", "eol"));
-		assertTrue(s.call("disassemble", Map.of("target", "fixture::apply_twice")).contains("calls the lambda twice"));
+		String entry = obj("get_function", Map.of("target", "fixture::apply_twice")).get("address")
+				.getAsString();
+		obj("set_comment",
+			Map.of("target", entry, "comment", "calls the lambda twice", "type", "eol"));
+		assertTrue(s.call("disassemble", Map.of("target", "fixture::apply_twice"))
+				.contains("calls the lambda twice"));
 
 		obj("set_comment", Map.of("target", entry, "comment", "", "type", "eol"));
-		assertFalse(s.call("disassemble", Map.of("target", "fixture::apply_twice")).contains("calls the lambda twice"));
+		assertFalse(s.call("disassemble", Map.of("target", "fixture::apply_twice"))
+				.contains("calls the lambda twice"));
 	}
 
 	@Test
 	void setSignatureAppliesNamesAndTypes() {
-		JsonObject r = obj("set_signature", Map.of("target", "fixture::checksum", "signature", "int checksum(Packet *pkt)"));
+		JsonObject r = obj("set_signature",
+			Map.of("target", "fixture::checksum", "signature", "int checksum(Packet *pkt)"));
 		assertTrue(r.get("signature").getAsString().contains("Packet * pkt"), r.toString());
-		JsonArray params = obj("get_function", Map.of("target", "fixture::checksum")).getAsJsonArray("parameters");
+		JsonArray params =
+			obj("get_function", Map.of("target", "fixture::checksum")).getAsJsonArray("parameters");
 		assertEquals("pkt", params.get(0).getAsJsonObject().get("name").getAsString());
 		assertTrue(s.call("decompile", Map.of("target", "fixture::checksum")).contains("pkt->"));
 	}
 
 	@Test
 	void badSignatureIsExplained() {
-		assertError(s.callRaw("set_signature", Map.of("target", "fixture::checksum", "signature", "int checksum(NoSuchType *p)")),
+		assertError(
+			s.callRaw("set_signature",
+				Map.of("target", "fixture::checksum", "signature", "int checksum(NoSuchType *p)")),
 			"NoSuchType");
 	}
 
@@ -111,8 +128,10 @@ class WriteToolsIT {
 	void setVariableRenamesLocalsAndParameters() {
 		String before = s.call("decompile", Map.of("target", "fixture::parse_packet"));
 		assertTrue(before.contains("_Str"), before);
-		obj("set_variable", Map.of("target", "fixture::parse_packet", "variable", "_Str", "new_name", "message"));
-		obj("set_variable", Map.of("target", "fixture::parse_packet", "variable", "param_2", "new_name", "length"));
+		obj("set_variable",
+			Map.of("target", "fixture::parse_packet", "variable", "_Str", "new_name", "message"));
+		obj("set_variable",
+			Map.of("target", "fixture::parse_packet", "variable", "param_2", "new_name", "length"));
 		String after = s.call("decompile", Map.of("target", "fixture::parse_packet"));
 		assertTrue(after.contains("message") && !after.contains("_Str"), after);
 		assertTrue(after.contains("int length"), after);
@@ -120,13 +139,17 @@ class WriteToolsIT {
 
 	@Test
 	void setVariableRetypes() {
-		obj("set_variable", Map.of("target", "fixture::parse_packet", "variable", "param_1", "type", "char *"));
-		assertTrue(obj("get_function", Map.of("target", "fixture::parse_packet")).toString().contains("char *"));
+		obj("set_variable",
+			Map.of("target", "fixture::parse_packet", "variable", "param_1", "type", "char *"));
+		assertTrue(obj("get_function", Map.of("target", "fixture::parse_packet")).toString()
+				.contains("char *"));
 	}
 
 	@Test
 	void unknownVariableListsTheRealOnes() {
-		assertError(s.callRaw("set_variable", Map.of("target", "fixture::checksum", "variable", "nope", "new_name", "x")),
+		assertError(
+			s.callRaw("set_variable",
+				Map.of("target", "fixture::checksum", "variable", "nope", "new_name", "x")),
 			"Variables:");
 	}
 
@@ -135,26 +158,33 @@ class WriteToolsIT {
 		JsonObject t = obj("define_types", Map.of("c_code",
 			"struct BangerHdr { unsigned int magic; unsigned short ver; unsigned short flags; };"));
 		assertTrue(t.toString().contains("BangerHdr"), t.toString());
-		assertTrue(s.call("get_type", Map.of("name", "BangerHdr")).contains("/* 0x0004 */ ushort ver"));
+		assertTrue(
+			s.call("get_type", Map.of("name", "BangerHdr")).contains("/* 0x0004 */ ushort ver"));
 
 		// Retyping in place is allowed; growing over neighbouring data needs force (destructive).
 		JsonObject u = obj("set_data_type", Map.of("target", "fixture::g_counter", "type", "uint"));
 		assertEquals("uint", u.get("type").getAsString());
-		assertError(s.callRaw("set_data_type", Map.of("target", "fixture::g_counter", "type", "BangerHdr", "force", true)),
+		assertError(
+			s.callRaw("set_data_type",
+				Map.of("target", "fixture::g_counter", "type", "BangerHdr", "force", true)),
 			"destructive operations are disabled");
 	}
 
 	@Test
 	void batchIsAllOrNothingAndOneUndoStep() {
 		ToolResult failed = s.callRaw("batch_annotate", Map.of("operations", List.of(
-			Map.of("tool", "rename", "args", Map.of("target", "fixture::Circle::area", "new_name", "fixture::Circle::surface")),
-			Map.of("tool", "rename", "args", Map.of("target", "no_such_symbol", "new_name", "x")))));
+			Map.of("tool", "rename", "args",
+				Map.of("target", "fixture::Circle::area", "new_name", "fixture::Circle::surface")),
+			Map.of("tool", "rename", "args",
+				Map.of("target", "no_such_symbol", "new_name", "x")))));
 		assertError(failed, "Operation 1 (rename) failed, so no edits were applied");
 		assertEquals("fixture::Circle::area", fnName("fixture::Circle::area"));
 
 		obj("batch_annotate", Map.of("description", "name shape methods", "operations", List.of(
-			Map.of("tool", "rename", "args", Map.of("target", "fixture::Circle::area", "new_name", "fixture::Circle::surface")),
-			Map.of("tool", "set_comment", "args", Map.of("target", "fixture::Circle::surface", "comment", "pi r^2")))));
+			Map.of("tool", "rename", "args",
+				Map.of("target", "fixture::Circle::area", "new_name", "fixture::Circle::surface")),
+			Map.of("tool", "set_comment", "args",
+				Map.of("target", "fixture::Circle::surface", "comment", "pi r^2")))));
 		assertEquals("fixture::Circle::surface", fnName("fixture::Circle::surface"));
 
 		JsonObject u = obj("undo", Map.of());
@@ -172,8 +202,10 @@ class WriteToolsIT {
 	@Test
 	void writesCanBeDisabled() {
 		s.policy.writes = false;
-		assertError(s.callRaw("rename", Map.of("target", "main", "new_name", "entry_main")), "write operations are disabled");
-		assertFalse(s.callRaw("get_function", Map.of("target", "main")).isError(), "reads still work");
+		assertError(s.callRaw("rename", Map.of("target", "main", "new_name", "entry_main")),
+			"write operations are disabled");
+		assertFalse(s.callRaw("get_function", Map.of("target", "main")).isError(),
+			"reads still work");
 	}
 
 	@Test

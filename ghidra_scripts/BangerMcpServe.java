@@ -93,7 +93,8 @@ public class BangerMcpServe extends GhidraScript {
 		server.start();
 		println("BangerMCP listening on " + server.host().endpoint() + " (" +
 			server.registry().list().size() + " tools, writes " + (w ? "on" : "off") +
-			", destructive " + (d ? "on" : "off") + (token != null ? ", token required" : "") + ")");
+			", destructive " + (d ? "on" : "off") + (token != null ? ", token required" : "") +
+			")");
 
 		long deadline = seconds > 0 ? System.currentTimeMillis() + seconds * 1000 : Long.MAX_VALUE;
 		try {

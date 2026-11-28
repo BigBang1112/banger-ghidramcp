@@ -33,21 +33,24 @@ public final class UnmatchedSuggestions {
 	}
 
 	/** One direction of the session: from = side with unmatched functions, to = the other. */
-	private record Side(Program from, Program to, Map<Address, Address> map, Map<Address, Address> back,
-			boolean fromIsSource) {
-	}
+	private record Side(Program from, Program to, Map<Address, Address> map,
+			Map<Address, Address> back,
+			boolean fromIsSource) {}
 
-	public static List<Map<String, Object>> build(VTSessionDB s, boolean source, int perFunction, TaskMonitor monitor) {
+	public static List<Map<String, Object>> build(VTSessionDB s, boolean source, int perFunction,
+			TaskMonitor monitor) {
 		Map<Address, Address> fwd = new HashMap<>();
 		Map<Address, Address> inv = new HashMap<>();
 		for (VTAssociation a : s.getAssociationManager().getAssociations()) {
-			if (a.getStatus() == VTAssociationStatus.ACCEPTED && a.getType() == VTAssociationType.FUNCTION) {
+			if (a.getStatus() == VTAssociationStatus.ACCEPTED &&
+				a.getType() == VTAssociationType.FUNCTION) {
 				fwd.put(a.getSourceAddress(), a.getDestinationAddress());
 				inv.put(a.getDestinationAddress(), a.getSourceAddress());
 			}
 		}
-		Side side = source ? new Side(s.getSourceProgram(), s.getDestinationProgram(), fwd, inv, true)
-				: new Side(s.getDestinationProgram(), s.getSourceProgram(), inv, fwd, false);
+		Side side =
+			source ? new Side(s.getSourceProgram(), s.getDestinationProgram(), fwd, inv, true)
+					: new Side(s.getDestinationProgram(), s.getSourceProgram(), inv, fwd, false);
 		Set<Address> unmatchedTo = new HashSet<>();
 		for (Function f : side.to().getFunctionManager().getFunctions(true)) {
 			if (!f.isThunk() && !side.back().containsKey(f.getEntryPoint())) {
@@ -116,10 +119,12 @@ public final class UnmatchedSuggestions {
 	}
 
 	/** Matches correlators already proposed for this function but nobody accepted. */
-	private static void proposals(VTSessionDB s, Function f, Side side, Set<Address> unmatchedTo, Map<Address, Candidate> c) {
+	private static void proposals(VTSessionDB s, Function f, Side side, Set<Address> unmatchedTo,
+			Map<Address, Candidate> c) {
 		var mgr = s.getAssociationManager();
-		var related = side.fromIsSource() ? mgr.getRelatedAssociationsBySourceAddress(f.getEntryPoint())
-				: mgr.getRelatedAssociationsByDestinationAddress(f.getEntryPoint());
+		var related =
+			side.fromIsSource() ? mgr.getRelatedAssociationsBySourceAddress(f.getEntryPoint())
+					: mgr.getRelatedAssociationsByDestinationAddress(f.getEntryPoint());
 		for (VTAssociation a : related) {
 			Address other = side.fromIsSource() ? a.getDestinationAddress() : a.getSourceAddress();
 			if (a.getType() != VTAssociationType.FUNCTION || !unmatchedTo.contains(other) ||
@@ -134,37 +139,43 @@ public final class UnmatchedSuggestions {
 	}
 
 	/** Functions in the same call-graph position: called by / calling counterparts of matches. */
-	private static void callGraph(Function f, Side side, Set<Address> unmatchedTo, Map<Address, Candidate> c,
+	private static void callGraph(Function f, Side side, Set<Address> unmatchedTo,
+			Map<Address, Candidate> c,
 			TaskMonitor monitor) {
 		for (Function caller : f.getCallingFunctions(monitor)) {
 			Address mapped = side.map().get(caller.getEntryPoint());
-			Function counterpart = mapped == null ? null : side.to().getFunctionManager().getFunctionAt(mapped);
+			Function counterpart =
+				mapped == null ? null : side.to().getFunctionManager().getFunctionAt(mapped);
 			if (counterpart == null) {
 				continue;
 			}
 			for (Function callee : counterpart.getCalledFunctions(monitor)) {
 				if (unmatchedTo.contains(callee.getEntryPoint())) {
 					cand(c, side.to(), callee.getEntryPoint()).add(3,
-						"called from " + counterpart.getName(true) + " (counterpart of caller " + caller.getName(true) + ")");
+						"called from " + counterpart.getName(true) + " (counterpart of caller " +
+							caller.getName(true) + ")");
 				}
 			}
 		}
 		for (Function callee : f.getCalledFunctions(monitor)) {
 			Address mapped = side.map().get(callee.getEntryPoint());
-			Function counterpart = mapped == null ? null : side.to().getFunctionManager().getFunctionAt(mapped);
+			Function counterpart =
+				mapped == null ? null : side.to().getFunctionManager().getFunctionAt(mapped);
 			if (counterpart == null) {
 				continue;
 			}
 			for (Function caller : counterpart.getCallingFunctions(monitor)) {
 				if (unmatchedTo.contains(caller.getEntryPoint())) {
-					cand(c, side.to(), caller.getEntryPoint()).add(2, "calls " + counterpart.getName(true));
+					cand(c, side.to(), caller.getEntryPoint()).add(2,
+						"calls " + counterpart.getName(true));
 				}
 			}
 		}
 	}
 
 	/** Token overlap of names, for renames like parse_header -> parse_packet_header. */
-	private static void names(Function f, Side side, Set<Address> unmatchedTo, Map<Address, Candidate> c) {
+	private static void names(Function f, Side side, Set<Address> unmatchedTo,
+			Map<Address, Candidate> c) {
 		NameNormalizer n = NameNormalizer.get();
 		if (!n.isEvidence(f.getSymbol())) {
 			return;
@@ -188,13 +199,15 @@ public final class UnmatchedSuggestions {
 			union.addAll(b);
 			double j = (double) inter.size() / union.size();
 			if (j >= 0.3) {
-				cand(c, side.to(), other).add(2 * j, "similar name (" + Math.round(j * 100) + "% shared words)");
+				cand(c, side.to(), other).add(2 * j,
+					"similar name (" + Math.round(j * 100) + "% shared words)");
 			}
 		}
 	}
 
 	static Set<String> tokens(String name) {
-		String spaced = name.replaceAll("([a-z0-9])([A-Z])", "$1 $2").replaceAll("[^A-Za-z0-9]+", " ");
+		String spaced =
+			name.replaceAll("([a-z0-9])([A-Z])", "$1 $2").replaceAll("[^A-Za-z0-9]+", " ");
 		Set<String> out = new LinkedHashSet<>();
 		for (String t : spaced.toLowerCase(Locale.ROOT).trim().split(" +")) {
 			if (t.length() > 1) {

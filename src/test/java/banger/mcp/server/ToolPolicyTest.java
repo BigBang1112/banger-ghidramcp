@@ -32,7 +32,8 @@ class ToolPolicyTest {
 		ToolRegistry r = new ToolRegistry();
 		assertFalse(r.invoke(tool("w", ToolDef.Hints.WRITE), Map.of()).isError());
 		ToolResult d = r.invoke(tool("d", ToolDef.Hints.DESTRUCTIVE), Map.of());
-		assertTrue(d.isError() && d.text().contains("destructive operations are disabled"), d.text());
+		assertTrue(d.isError() && d.text().contains("destructive operations are disabled"),
+			d.text());
 	}
 
 	@Test

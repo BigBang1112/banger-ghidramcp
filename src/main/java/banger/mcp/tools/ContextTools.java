@@ -47,13 +47,15 @@ public final class ContextTools {
 				Targets.Located loc = Targets.locate(p, args.requireString("target"));
 				Address a = loc.function() != null ? loc.function().getEntryPoint() : loc.address();
 				if (!a.isMemoryAddress()) {
-					throw new ToolException("'" + args.requireString("target") + "' has no memory address to go to.");
+					throw new ToolException(
+						"'" + args.requireString("target") + "' has no memory address to go to.");
 				}
 				if (!ctx.env().goTo(p, a)) {
 					throw new ToolException("No Ghidra window shows " + p.getName() +
 						" (or the server runs headless). Open it in CodeBrowser first.");
 				}
-				return ToolResult.json(Map.of("program", p.getDomainFile().getPathname(), "address", Fmt.addr(a)));
+				return ToolResult.json(
+					Map.of("program", p.getDomainFile().getPathname(), "address", Fmt.addr(a)));
 			}));
 	}
 

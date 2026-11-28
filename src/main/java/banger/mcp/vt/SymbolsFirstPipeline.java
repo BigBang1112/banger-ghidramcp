@@ -5,6 +5,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.function.BiPredicate;
 
@@ -46,12 +47,12 @@ public final class SymbolsFirstPipeline {
 		AUTO, SAME_ARCH, CROSS_ARCH;
 
 		public String key() {
-			return name().toLowerCase();
+			return name().toLowerCase(Locale.ROOT);
 		}
 
 		public static Profile parse(String s) {
 			try {
-				return valueOf(s.toUpperCase());
+				return valueOf(s.toUpperCase(Locale.ROOT));
 			}
 			catch (IllegalArgumentException e) {
 				throw new ToolException("profile must be auto, same_arch or cross_arch.");
@@ -94,7 +95,8 @@ public final class SymbolsFirstPipeline {
 
 		// 1-2: names. Mangled names are exact signatures; normalized names cover the rest.
 		// Across architectures, MSVC names are compared without __ptr64 and calling conventions.
-		BangerMangledNameProgramCorrelatorFactory mangled = new BangerMangledNameProgramCorrelatorFactory();
+		BangerMangledNameProgramCorrelatorFactory mangled =
+			new BangerMangledNameProgramCorrelatorFactory();
 		VTOptions mangledOpts = mangled.createDefaultOptions();
 		mangledOpts.setBoolean(BangerMangledNameProgramCorrelatorFactory.CROSS_ARCH, cross);
 		step("mangled_names", mangled, mangledOpts, (m, a) -> true, monitor);
@@ -105,15 +107,18 @@ public final class SymbolsFirstPipeline {
 		if (!cross) {
 			// 3: identical code. A different name is accepted only if it looks like a rename.
 			step("exact_bytes", new ExactMatchBytesProgramCorrelatorFactory(), compatible, monitor);
-			step("exact_instructions", new ExactMatchInstructionsProgramCorrelatorFactory(), compatible, monitor);
+			step("exact_instructions", new ExactMatchInstructionsProgramCorrelatorFactory(),
+				compatible, monitor);
 			// Mnemonic-only equality is weaker: require agreeing names.
-			step("exact_mnemonics", new ExactMatchMnemonicsProgramCorrelatorFactory(), (m, a) -> agree(a), monitor);
+			step("exact_mnemonics", new ExactMatchMnemonicsProgramCorrelatorFactory(),
+				(m, a) -> agree(a), monitor);
 		}
 
 		// 4: code-independent structure: vtable slots, then functions anchored by rare strings.
 		step("vtable_slots", new BangerVTableSlotProgramCorrelatorFactory(), compatible, monitor);
 		step("string_references", new BangerStringReferenceProgramCorrelatorFactory(),
-			(m, a) -> m.getConfidenceScore().getScore() >= BangerStringReferenceProgramCorrelatorFactory.ANCHORED_CONFIDENCE &&
+			(m, a) -> m.getConfidenceScore()
+					.getScore() >= BangerStringReferenceProgramCorrelatorFactory.ANCHORED_CONFIDENCE &&
 				compatible(a),
 			monitor);
 
@@ -124,7 +129,8 @@ public final class SymbolsFirstPipeline {
 
 		// 6: reference structure around already accepted matches.
 		step("references", new CombinedFunctionAndDataReferenceProgramCorrelatorFactory(),
-			(m, a) -> m.getSimilarityScore().getScore() >= opt.minReferenceSimilarity() && compatible(a),
+			(m, a) -> m.getSimilarityScore().getScore() >= opt.minReferenceSimilarity() &&
+				compatible(a),
 			monitor);
 
 		// 7: implied matches voted for by accepted function matches.
@@ -147,18 +153,21 @@ public final class SymbolsFirstPipeline {
 		out.put("source_functions", functions(src));
 		out.put("destination_functions", functions(dst));
 		out.put("elapsed_seconds", Math.round((System.currentTimeMillis() - t0) / 100.0) / 10.0);
-		out.put("next", "Review with vt_matches {\"status\": \"available\"}; transfer annotations with " +
-			"vt_apply_markup; summarize changes with vt_diff_report.");
+		out.put("next",
+			"Review with vt_matches {\"status\": \"available\"}; transfer annotations with " +
+				"vt_apply_markup; summarize changes with vt_diff_report.");
 		return out;
 	}
 
-	private void step(String name, VTProgramCorrelatorFactory f, BiPredicate<VTMatch, VTAssociation> accept,
+	private void step(String name, VTProgramCorrelatorFactory f,
+			BiPredicate<VTMatch, VTAssociation> accept,
 			TaskMonitor monitor) throws CancelledException {
 		step(name, f, null, accept, monitor);
 	}
 
 	private void step(String name, VTProgramCorrelatorFactory f, VTOptions opts,
-			BiPredicate<VTMatch, VTAssociation> accept, TaskMonitor monitor) throws CancelledException {
+			BiPredicate<VTMatch, VTAssociation> accept, TaskMonitor monitor)
+			throws CancelledException {
 		monitor.checkCancelled();
 		monitor.setMessage("Step " + name + ": " + f.getName());
 		long t = System.currentTimeMillis();
@@ -168,8 +177,9 @@ public final class SymbolsFirstPipeline {
 			counts[0] = ms.getMatchCount();
 			if (opt.autoAccept()) {
 				List<VTMatch> matches = new ArrayList<>(ms.getMatches());
-				matches.sort(Comparator.comparingDouble((VTMatch m) -> -m.getConfidenceScore().getScore())
-						.thenComparing(VTMatch::getSourceAddress));
+				matches.sort(
+					Comparator.comparingDouble((VTMatch m) -> -m.getConfidenceScore().getScore())
+							.thenComparing(VTMatch::getSourceAddress));
 				Map<Address, Integer> perSource = new HashMap<>();
 				Map<Address, Integer> perDest = new HashMap<>();
 				for (VTMatch m : matches) {
@@ -178,8 +188,10 @@ public final class SymbolsFirstPipeline {
 				}
 				for (VTMatch m : matches) {
 					VTAssociation a = m.getAssociation();
-					boolean unique = perSource.get(m.getSourceAddress()) == 1 && perDest.get(m.getDestinationAddress()) == 1;
-					if (unique && a.getStatus() == VTAssociationStatus.AVAILABLE && accept.test(m, a)) {
+					boolean unique = perSource.get(m.getSourceAddress()) == 1 &&
+						perDest.get(m.getDestinationAddress()) == 1;
+					if (unique && a.getStatus() == VTAssociationStatus.AVAILABLE &&
+						accept.test(m, a)) {
 						counts[1] += tryAccept(a);
 					}
 				}
@@ -198,13 +210,15 @@ public final class SymbolsFirstPipeline {
 			AddressCorrelatorManager corr = new AddressCorrelatorManager(() -> s);
 			for (VTAssociation a : s.getAssociationManager().getAssociations()) {
 				monitor.checkCancelled();
-				if (a.getStatus() != VTAssociationStatus.ACCEPTED || a.getType() != VTAssociationType.FUNCTION) {
+				if (a.getStatus() != VTAssociationStatus.ACCEPTED ||
+					a.getType() != VTAssociationType.FUNCTION) {
 					continue;
 				}
 				Function sf = src.getFunctionManager().getFunctionAt(a.getSourceAddress());
 				Function df = dst.getFunctionManager().getFunctionAt(a.getDestinationAddress());
 				if (sf != null && df != null) {
-					ImpliedMatchUtils.updateImpliedMatchForAcceptedAssocation(sf, df, s, corr, monitor);
+					ImpliedMatchUtils.updateImpliedMatchForAcceptedAssocation(sf, df, s, corr,
+						monitor);
 				}
 			}
 			VTMatchSet implied = s.getImpliedMatchSet();
@@ -212,7 +226,8 @@ public final class SymbolsFirstPipeline {
 			if (opt.autoAccept()) {
 				for (VTMatch m : new ArrayList<>(implied.getMatches())) {
 					VTAssociation a = m.getAssociation();
-					if (a.getStatus() == VTAssociationStatus.AVAILABLE && a.getVoteCount() >= opt.minImpliedVotes() &&
+					if (a.getStatus() == VTAssociationStatus.AVAILABLE &&
+						a.getVoteCount() >= opt.minImpliedVotes() &&
 						uncontested(a) && compatible(a)) {
 						counts[1] += tryAccept(a);
 					}
@@ -220,7 +235,8 @@ public final class SymbolsFirstPipeline {
 			}
 			return null;
 		});
-		record("implied", "Implied Match (votes >= " + opt.minImpliedVotes() + ")", counts[0], counts[1], t);
+		record("implied", "Implied Match (votes >= " + opt.minImpliedVotes() + ")", counts[0],
+			counts[1], t);
 	}
 
 	private void bsim(TaskMonitor monitor) throws CancelledException {
@@ -297,7 +313,8 @@ public final class SymbolsFirstPipeline {
 	/** No accepted or other available association competes for either side. */
 	private boolean uncontested(VTAssociation a) {
 		for (VTAssociation other : s.getAssociationManager()
-				.getRelatedAssociationsBySourceAndDestinationAddress(a.getSourceAddress(), a.getDestinationAddress())) {
+				.getRelatedAssociationsBySourceAndDestinationAddress(a.getSourceAddress(),
+					a.getDestinationAddress())) {
 			if (!other.equals(a) && other.getStatus() != VTAssociationStatus.REJECTED) {
 				return false;
 			}
@@ -306,12 +323,14 @@ public final class SymbolsFirstPipeline {
 	}
 
 	private boolean compatible(VTAssociation a) {
-		return VtOps.namesCompatible(srcNames.at(a.getSourceAddress()), dstNames.at(a.getDestinationAddress()),
+		return VtOps.namesCompatible(srcNames.at(a.getSourceAddress()),
+			dstNames.at(a.getDestinationAddress()),
 			srcNames, dstNames);
 	}
 
 	private boolean agree(VTAssociation a) {
-		return VtOps.namesAgree(srcNames.at(a.getSourceAddress()), dstNames.at(a.getDestinationAddress()));
+		return VtOps.namesAgree(srcNames.at(a.getSourceAddress()),
+			dstNames.at(a.getDestinationAddress()));
 	}
 
 	private void record(String step, String correlator, int matches, int accepted, long t0) {

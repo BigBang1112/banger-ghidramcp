@@ -42,7 +42,9 @@ public final class Targets {
 		AddressFactory af = program.getAddressFactory();
 		if (t.contains(":") && !t.contains("::")) {
 			String[] parts = t.split(":", 2);
-			String offset = parts[1].startsWith("0x") || parts[1].startsWith("0X") ? parts[1].substring(2) : parts[1];
+			String offset =
+				parts[1].startsWith("0x") || parts[1].startsWith("0X") ? parts[1].substring(2)
+						: parts[1];
 			return af.getAddress(parts[0] + ":" + offset);
 		}
 		if (!HEX.matcher(t).matches()) {
@@ -75,8 +77,7 @@ public final class Targets {
 	 * exactly a function entry. Unlike {@link #resolveFunction}, an address or label inside a
 	 * function does not become that function.
 	 */
-	public record Located(Address address, Function function, Symbol symbol) {
-	}
+	public record Located(Address address, Function function, Symbol symbol) {}
 
 	/** @return the location; {@code symbol} is set when the target was a name */
 	public static Located locate(Program program, String target) {
@@ -155,23 +156,33 @@ public final class Targets {
 	private static Symbol pickOne(String target, List<Symbol> all) {
 		// A name can be both a function and a namespace (e.g. a function that owns a lambda
 		// class). Prefer functions, then anything with a memory address.
-		List<Symbol> symbols = all.stream().filter(s -> s.getSymbolType() == SymbolType.FUNCTION).toList();
+		List<Symbol> symbols =
+			all.stream().filter(s -> s.getSymbolType() == SymbolType.FUNCTION).toList();
 		if (symbols.isEmpty()) {
-			symbols = all.stream().filter(s -> s.getAddress().isMemoryAddress() || s.getAddress().isExternalAddress()).toList();
+			symbols = all.stream()
+					.filter(
+						s -> s.getAddress().isMemoryAddress() || s.getAddress().isExternalAddress())
+					.toList();
 		}
 		if (symbols.isEmpty()) {
 			symbols = all;
 		}
 		Symbol first = symbols.get(0);
-		boolean sameAddress = symbols.stream().allMatch(s -> s.getAddress().equals(first.getAddress()));
+		boolean sameAddress =
+			symbols.stream().allMatch(s -> s.getAddress().equals(first.getAddress()));
 		if (sameAddress) {
 			return first;
 		}
 		StringBuilder sb = new StringBuilder("'" + target + "' is ambiguous; it matches " +
 			symbols.size() + " symbols. Pass one of these addresses as the target instead:");
 		for (Symbol s : symbols.subList(0, Math.min(MAX_CANDIDATES, symbols.size()))) {
-			sb.append("\n  ").append(Fmt.addr(s.getAddress())).append("  ").append(s.getName(true))
-					.append(" (").append(s.getSymbolType()).append(')');
+			sb.append("\n  ")
+					.append(Fmt.addr(s.getAddress()))
+					.append("  ")
+					.append(s.getName(true))
+					.append(" (")
+					.append(s.getSymbolType())
+					.append(')');
 		}
 		if (symbols.size() > MAX_CANDIDATES) {
 			sb.append("\n  ...");

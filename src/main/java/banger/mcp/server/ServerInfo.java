@@ -18,7 +18,8 @@ public record ServerInfo(String name, String version, String instructions) {
 	/** Version of this extension, from the build. */
 	public static String extensionVersion() {
 		Properties p = new Properties();
-		try (InputStream in = ServerInfo.class.getResourceAsStream("/banger/mcp/build.properties")) {
+		try (InputStream in =
+			ServerInfo.class.getResourceAsStream("/banger/mcp/build.properties")) {
 			if (in != null) {
 				p.load(in);
 			}

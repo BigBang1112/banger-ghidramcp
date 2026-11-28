@@ -134,7 +134,8 @@ public final class VtOps {
 	 * Names agree, or the pair looks like a rename: none of the source's names exist anywhere in
 	 * the destination and none of the destination's names exist anywhere in the source.
 	 */
-	public static boolean namesCompatible(Set<String> s, Set<String> d, NameIndex srcIdx, NameIndex dstIdx) {
+	public static boolean namesCompatible(Set<String> s, Set<String> d, NameIndex srcIdx,
+			NameIndex dstIdx) {
 		if (namesAgree(s, d)) {
 			return true;
 		}

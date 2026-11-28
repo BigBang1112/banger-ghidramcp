@@ -4,14 +4,14 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.net.Socket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.io.BufferedReader;
-import java.io.InputStreamReader;
-import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
@@ -54,10 +54,13 @@ class McpServerHostTest {
 
 	@Test
 	void legacyClientListsAndCallsTools() {
-		var transport = HttpClientStreamableHttpTransport.builder(base()).endpoint(McpServerHost.ENDPOINT).build();
+		var transport = HttpClientStreamableHttpTransport.builder(base())
+				.endpoint(McpServerHost.ENDPOINT)
+				.build();
 		try (var client = io.modelcontextprotocol.client.McpClient.sync(transport).build()) {
 			client.initialize();
-			List<String> names = client.listTools().tools().stream().map(McpSchema.Tool::name).toList();
+			List<String> names =
+				client.listTools().tools().stream().map(McpSchema.Tool::name).toList();
 			assertEquals(List.of("echo", "fail"), names);
 
 			McpSchema.CallToolResult ok = client.callTool(
@@ -76,7 +79,10 @@ class McpServerHostTest {
 	void modernClientListsAndCallsTools() {
 		var transport = HttpClientMcpTransport.builder(base() + McpServerHost.ENDPOINT).build();
 		var client = io.modelcontextprotocol.modern.client.McpClient.sync(transport).build();
-		List<String> names = client.listTools().list().tools().stream()
+		List<String> names = client.listTools()
+				.list()
+				.tools()
+				.stream()
 				.map(io.modelcontextprotocol.modern.McpSchema.Tool::name)
 				.toList();
 		assertEquals(List.of("echo", "fail"), names);
@@ -96,23 +102,28 @@ class McpServerHostTest {
 				.POST(HttpRequest.BodyPublishers.ofString(
 					"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}"))
 				.build();
-		HttpResponse<String> resp = HttpClient.newHttpClient().send(req, HttpResponse.BodyHandlers.ofString());
+		HttpResponse<String> resp =
+			HttpClient.newHttpClient().send(req, HttpResponse.BodyHandlers.ofString());
 		assertEquals(403, resp.statusCode());
 	}
 
 	@Test
 	void bearerTokenIsEnforced() throws Exception {
-		McpServerHost secured = new McpServerHost(new ToolRegistry(), new ServerInfo("t", "1", "t"), 0)
-				.bearerToken("s3cret");
+		McpServerHost secured =
+			new McpServerHost(new ToolRegistry(), new ServerInfo("t", "1", "t"), 0)
+					.bearerToken("s3cret");
 		secured.start();
 		try {
-			String url = "http://" + McpServerHost.LOOPBACK + ":" + secured.port() + McpServerHost.ENDPOINT;
+			String url =
+				"http://" + McpServerHost.LOOPBACK + ":" + secured.port() + McpServerHost.ENDPOINT;
 			HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(url))
 					.header("Content-Type", "application/json")
 					.header("Accept", "application/json, text/event-stream")
-					.POST(HttpRequest.BodyPublishers.ofString("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}"));
+					.POST(HttpRequest.BodyPublishers
+							.ofString("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}"));
 			HttpClient http = HttpClient.newHttpClient();
-			assertEquals(401, http.send(b.build(), HttpResponse.BodyHandlers.ofString()).statusCode());
+			assertEquals(401,
+				http.send(b.build(), HttpResponse.BodyHandlers.ofString()).statusCode());
 			assertEquals(401, http.send(b.copy().header("Authorization", "Bearer wrong").build(),
 				HttpResponse.BodyHandlers.ofString()).statusCode());
 			assertEquals(200, http.send(b.copy().header("Authorization", "Bearer s3cret").build(),
@@ -134,7 +145,8 @@ class McpServerHostTest {
 				"Content-Length: " + body.length() + "\r\nConnection: close\r\n\r\n" + body)
 						.getBytes(StandardCharsets.US_ASCII));
 			out.flush();
-			String status = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.US_ASCII)).readLine();
+			String status = new BufferedReader(
+				new InputStreamReader(s.getInputStream(), StandardCharsets.US_ASCII)).readLine();
 			assertTrue(status.contains(" 421 "), status);
 		}
 	}
