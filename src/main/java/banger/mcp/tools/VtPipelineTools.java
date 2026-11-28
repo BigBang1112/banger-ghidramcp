@@ -1,6 +1,7 @@
 package banger.mcp.tools;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 import banger.mcp.ghidra.GhidraContext;
@@ -13,7 +14,9 @@ import banger.mcp.server.ToolRegistry;
 import banger.mcp.server.ToolResult;
 import banger.mcp.vt.DiffReport;
 import banger.mcp.vt.Preflight;
+import banger.mcp.vt.QualityReport;
 import banger.mcp.vt.SymbolsFirstPipeline;
+import banger.mcp.vt.UnmatchedSuggestions;
 import banger.mcp.vt.VtSessions;
 import ghidra.feature.vt.api.db.VTSessionDB;
 import ghidra.program.model.listing.Program;
@@ -75,6 +78,50 @@ public final class VtPipelineTools {
 					.integer("wait_seconds", "Wait up to this long for the job (0-60, default 45).")
 					.build(),
 			ToolDef.Hints.READ_ONLY, args -> diffReport(ctx, args)));
+
+		registry.register(new ToolDef("vt_quality_report", "VT quality report",
+			"How trustworthy is each kind of non-name evidence for this pair of builds? Uses the " +
+				"symbol names as ground truth, replays exact bytes / instructions / mnemonics / data " +
+				"matching blind, and reports precision and recall by function size. With a session, " +
+				"also lists accepted matches that contradict the names. Use it to decide what to " +
+				"auto-accept and what to review. Runs as a job.",
+			Schema.object()
+					.string("session", "Session to audit (its programs are evaluated).")
+					.string("source", "Source program (instead of session).")
+					.string("destination", "Destination program (instead of session).")
+					.integer("wait_seconds", "Wait up to this long for the job (0-60, default 45).")
+					.build(),
+			ToolDef.Hints.READ_ONLY, args -> {
+				VTSessionDB s = args.has("session") || !(args.has("source") && args.has("destination"))
+						? VtTools.sessions(ctx).resolve(args.string("session", null)) : null;
+				Program[] p = s != null ? new Program[] { s.getSourceProgram(), s.getDestinationProgram() }
+						: programs(ctx, args);
+				Jobs.Job job = ctx.jobs().submit("vt_quality_report",
+					monitor -> QualityReport.build(p[0], p[1], s, monitor));
+				return ToolResult.json(ctx.jobs().await(job.id(), Math.clamp(args.integer("wait_seconds", 45), 0, 60)).describe());
+			}));
+
+		registry.register(new ToolDef("vt_unmatched", "Unmatched functions",
+			"Functions with no accepted match, largest first, each with ranked candidates from the " +
+				"other build and the reasons: proposals from correlators, call-graph position " +
+				"(called from the counterpart of its caller, or calling the counterpart of its " +
+				"callee), similar names, and size. Accept a candidate with vt_set_status " +
+				"{action: accept, matches: [\"<source>-><destination>\"]}. Paged.",
+			Schema.object()
+					.string("session", "Session (default: the only open one).")
+					.choice("side", "Which build's unmatched functions. Default destination (what is new).",
+						"destination", "source")
+					.integer("candidates", "Candidates per function (default 3, max 10).")
+					.paging(50)
+					.build(),
+			ToolDef.Hints.READ_ONLY, args -> {
+				VTSessionDB s = VtTools.sessions(ctx).resolve(args.string("session", null));
+				boolean source = "source".equals(args.string("side", "destination"));
+				List<Map<String, Object>> rows = UnmatchedSuggestions.build(s, source,
+					Math.clamp(args.integer("candidates", 3), 1, 10), ghidra.util.task.TaskMonitor.DUMMY);
+				return ToolResult.json(banger.mcp.server.Page.of("unmatched", rows, args,
+					Map.of("side", source ? "source" : "destination"), 50));
+			}));
 	}
 
 	private static Program[] programs(GhidraContext ctx, ToolArgs args) {

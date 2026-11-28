@@ -105,13 +105,9 @@ public final class VtTools {
 					.build(),
 			ToolDef.Hints.WRITE, args -> createSession(ctx, args)));
 
-		registry.register(new ToolDef("vt_open_session", "Open VT session",
-			"Opens an existing version tracking session from the project (its programs open with it).",
-			session(Schema.object()).required("session").build(),
-			ToolDef.Hints.READ_ONLY, args -> ToolResult.json(info(sessions(ctx).resolve(args.requireString("session"))))));
-
 		registry.register(new ToolDef("vt_session_info", "VT session info",
-			"Source, destination, match sets (one per correlator run) and association counts by status.",
+			"Opens a session from the project if needed, and returns its source, destination, " +
+				"match sets (one per correlator run) and association counts by status.",
 			session(Schema.object()).build(),
 			ToolDef.Hints.READ_ONLY, args -> ToolResult.json(info(sessions(ctx).resolve(args.string("session", null))))));
 
@@ -157,26 +153,26 @@ public final class VtTools {
 					.build(),
 			ToolDef.Hints.READ_ONLY, args -> matchDetail(ctx, args)));
 
-		registry.register(new ToolDef("vt_accept", "Accept matches",
-			"Accepts matches. Accepting a match blocks competing matches for the same source or " +
-				"destination. Markup is not transferred; use vt_apply_markup.",
-			matchSelection(session(Schema.object())).build(),
-			ToolDef.Hints.WRITE, args -> setStatus(ctx, args, "accept")));
-
-		registry.register(new ToolDef("vt_reject", "Reject matches",
-			"Marks matches as wrong. Reversible with vt_clear.",
-			matchSelection(session(Schema.object())).build(),
-			ToolDef.Hints.WRITE, args -> setStatus(ctx, args, "reject")));
-
-		registry.register(new ToolDef("vt_clear", "Clear match status",
-			"Returns accepted or rejected matches to 'available'. Accepted matches whose markup " +
-				"was applied must have it unapplied first. Selecting by filter is destructive.",
-			matchSelection(session(Schema.object())).build(),
+		registry.register(new ToolDef("vt_set_status", "Accept, reject or clear matches",
+			"action=accept: accepts matches (this blocks competing matches for the same source or " +
+				"destination; markup is not transferred, use vt_apply_markup). A 'source->destination' " +
+				"id that no correlator proposed is created as a manual match, e.g. from a " +
+				"vt_unmatched suggestion. action=reject: marks matches as wrong. action=clear: back " +
+				"to available (matches with applied markup must be unapplied first); clearing by " +
+				"filter is destructive.",
+			matchSelection(session(Schema.object()))
+					.choice("action", "What to do.", "accept", "reject", "clear")
+					.required("action")
+					.build(),
 			ToolDef.Hints.WRITE, args -> {
-				if (args.has("filter")) {
-					ctx.policy().requireDestructive("vt_clear with a filter");
+				String action = args.requireString("action").toLowerCase(Locale.ROOT);
+				if (!Set.of("accept", "reject", "clear").contains(action)) {
+					throw new ToolException("action must be accept, reject or clear.");
 				}
-				return setStatus(ctx, args, "clear");
+				if (action.equals("clear") && args.has("filter")) {
+					ctx.policy().requireDestructive("vt_set_status clear with a filter");
+				}
+				return setStatus(ctx, args, action);
 			}));
 
 		registry.register(new ToolDef("vt_apply_markup", "Apply markup",
@@ -540,6 +536,14 @@ public final class VtTools {
 	}
 
 	private static VTAssociation association(VTSessionDB s, String matchId) {
+		return association(s, matchId, false);
+	}
+
+	/**
+	 * @param createManual create a manual match when no correlator proposed the pair (must be
+	 *                     called inside a session transaction)
+	 */
+	private static VTAssociation association(VTSessionDB s, String matchId, boolean createManual) {
 		String[] parts = matchId.split("->");
 		if (parts.length != 2) {
 			throw new ToolException("Match ids look like '0x140001080->0x140001080' (source->destination), got '" + matchId + "'.");
@@ -550,10 +554,45 @@ public final class VtTools {
 			throw new ToolException("Bad addresses in match id '" + matchId + "'.");
 		}
 		VTAssociation a = s.getAssociationManager().getAssociation(sa, da);
+		if (a == null && createManual) {
+			a = manualMatch(s, sa, da);
+		}
 		if (a == null) {
-			throw new ToolException("No match " + matchId + " in this session. Use vt_matches to list them.");
+			throw new ToolException("No match " + matchId + " in this session. Use vt_matches to list them, " +
+				"or accept it with vt_set_status to create it as a manual match.");
 		}
 		return a;
+	}
+
+	/** Adds a manual match for two functions (or two data items) to the session. */
+	private static VTAssociation manualMatch(VTSessionDB s, Address sa, Address da) {
+		Program src = s.getSourceProgram();
+		Program dst = s.getDestinationProgram();
+		ghidra.feature.vt.api.main.VTMatchInfo info = new ghidra.feature.vt.api.main.VTMatchInfo(s.getManualMatchSet());
+		Function sf = src.getFunctionManager().getFunctionAt(sa);
+		Function df = dst.getFunctionManager().getFunctionAt(da);
+		if (sf != null && df != null) {
+			info.setAssociationType(VTAssociationType.FUNCTION);
+			info.setSourceLength((int) sf.getBody().getNumAddresses());
+			info.setDestinationLength((int) df.getBody().getNumAddresses());
+		}
+		else {
+			Data sd = src.getListing().getDataAt(sa);
+			Data dd = dst.getListing().getDataAt(da);
+			if (sd == null || dd == null) {
+				throw new ToolException("A manual match needs two function entry points or two defined data items; " +
+					Fmt.addr(sa) + " and " + Fmt.addr(da) + " are neither.");
+			}
+			info.setAssociationType(VTAssociationType.DATA);
+			info.setSourceLength(sd.getLength());
+			info.setDestinationLength(dd.getLength());
+		}
+		info.setSourceAddress(sa);
+		info.setDestinationAddress(da);
+		info.setSimilarityScore(new ghidra.feature.vt.api.main.VTScore(1.0));
+		info.setConfidenceScore(new ghidra.feature.vt.api.main.VTScore(1.0));
+		info.setTag(null);
+		return s.getManualMatchSet().addMatch(info).getAssociation();
 	}
 
 	private static ToolResult matchDetail(GhidraContext ctx, ToolArgs args) throws Exception {
@@ -649,12 +688,17 @@ public final class VtTools {
 
 	@SuppressWarnings("unchecked")
 	private static List<VTAssociation> chosen(VTSessionDB s, ToolArgs args, boolean defaultAllAccepted) {
+		return chosen(s, args, defaultAllAccepted, false);
+	}
+
+	private static List<VTAssociation> chosen(VTSessionDB s, ToolArgs args, boolean defaultAllAccepted,
+			boolean createManual) {
 		Object ids = args.asMap().get("matches");
 		Object filter = args.asMap().get("filter");
 		Set<VTAssociation> out = new LinkedHashSet<>();
 		if (ids instanceof List<?> list && !list.isEmpty()) {
 			for (Object o : list) {
-				out.add(association(s, String.valueOf(o)));
+				out.add(association(s, String.valueOf(o), createManual));
 			}
 		}
 		else if (filter instanceof Map<?, ?> f) {
@@ -680,10 +724,11 @@ public final class VtTools {
 
 	private static ToolResult setStatus(GhidraContext ctx, ToolArgs args, String action) {
 		VTSessionDB s = sessions(ctx).resolve(args.string("session", null));
-		List<VTAssociation> sel = chosen(s, args, false);
 		List<Map<String, Object>> failed = new ArrayList<>();
 		int[] done = { 0 };
-		Writes.run(s, action + " " + sel.size() + " matches", () -> {
+		Writes.run(s, action + " matches", () -> {
+			// Inside the transaction: accepting an unknown pair creates a manual match.
+			List<VTAssociation> sel = chosen(s, args, false, action.equals("accept"));
 			for (VTAssociation a : sel) {
 				try {
 					switch (action) {

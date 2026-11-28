@@ -117,15 +117,15 @@ class VtToolsIT {
 	@Test
 	@Order(5)
 	void acceptRejectAndClear() {
-		JsonObject acc = obj("vt_accept", Map.of("matches", List.of(checksumMatch, colorMatch)));
+		JsonObject acc = obj("vt_set_status", Map.of("action", "accept", "matches", List.of(checksumMatch, colorMatch)));
 		assertEquals(2, acc.get("accepted").getAsInt(), acc.toString());
 
 		String other = obj("vt_matches", Map.of("type", "function", "status", "available", "limit", 1))
 				.getAsJsonArray("matches").get(0).getAsJsonObject().get("match").getAsString();
-		assertEquals(1, obj("vt_reject", Map.of("matches", List.of(other))).get("rejected").getAsInt());
-		assertEquals(1, obj("vt_clear", Map.of("matches", List.of(other))).get("cleared").getAsInt());
+		assertEquals(1, obj("vt_set_status", Map.of("action", "reject", "matches", List.of(other))).get("rejected").getAsInt());
+		assertEquals(1, obj("vt_set_status", Map.of("action", "clear", "matches", List.of(other))).get("cleared").getAsInt());
 
-		ToolResult bulk = s.callRaw("vt_clear", Map.of("filter", Map.of("status", "accepted")));
+		ToolResult bulk = s.callRaw("vt_set_status", Map.of("action", "clear", "filter", Map.of("status", "accepted")));
 		assertTrue(bulk.isError() && bulk.text().contains("destructive"), bulk.text());
 
 		JsonObject info = obj("vt_session_info", Map.of());
@@ -147,7 +147,7 @@ class VtToolsIT {
 			obj("get_function", Map.of("program", "vt_v2.exe", "target", dst.get("address").getAsString())).get("name").getAsString());
 
 		// Default mode keeps the developer's real name but adds the analyst's comments.
-		obj("vt_accept", Map.of("filter", Map.of("query", "parse_packet", "type", "function", "correlator", "Exact Symbol")));
+		obj("vt_set_status", Map.of("action", "accept", "filter", Map.of("query", "parse_packet", "type", "function", "correlator", "Exact Symbol")));
 		JsonObject all = obj("vt_apply_markup", Map.of("markup", "function_name,comments"));
 		assertTrue(all.getAsJsonObject("applied").has("plate_comment"), all.toString());
 		JsonObject pp = obj("get_function", Map.of("program", "vt_v2.exe", "target", "fixture::parse_packet"));
@@ -160,14 +160,14 @@ class VtToolsIT {
 	@Order(7)
 	void saveAndReopen() {
 		assertEquals("/it_session", obj("vt_save_session", Map.of()).get("saved").getAsString());
-		JsonObject info = obj("vt_open_session", Map.of("session", "/it_session"));
+		JsonObject info = obj("vt_session_info", Map.of("session", "/it_session"));
 		assertTrue(info.getAsJsonArray("match_sets").size() >= 2, info.toString());
 	}
 
 	@Test
 	@Order(8)
 	void jobsAreListed() {
-		assertTrue(obj("list_jobs", Map.of()).getAsJsonArray("jobs").size() >= 2);
+		assertTrue(obj("job_status", Map.of()).getAsJsonArray("jobs").size() >= 2);
 		assertTrue(s.callRaw("job_status", Map.of("job_id", "job-999")).isError());
 	}
 }

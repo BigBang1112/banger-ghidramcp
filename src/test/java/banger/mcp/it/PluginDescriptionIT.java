@@ -18,7 +18,7 @@ class PluginDescriptionIT {
 
 	@Test
 	void pluginIsDescribable() throws Exception {
-		assumeTrue(GhidraFixture.fixtureAvailable(), "fixture not built");
+		assumeTrue(GhidraFixture.anyAvailable(), "no fixture built");
 		GhidraFixture.get();
 		PluginDescription d = PluginDescription.getPluginDescription(BangerMcpPlugin.class);
 		assertEquals("BangerMCP server", d.getShortDescription());

@@ -103,7 +103,7 @@ tasks.named('buildExtension', Zip) {
 	exclude '**/*-thin.jar'
 	// Repository files that are not part of the installed extension. Patterns are matched against
 	// source paths (relative to the project directory), not paths inside the zip.
-	exclude 'PLAN.md', 'gradle.properties', 'gradle/**', '.gitignore', '.git/**', '.github/**',
+	exclude 'PLAN.md', 'gradle.properties', 'gradle/**', '.gitignore', '.git/**', '.github/**', 'ci/**',
 		'test-fixtures/**'
 	from(shadowExtensionJar) {
 		into "${project.name}/lib"
@@ -128,6 +128,8 @@ tasks.named('test', Test) {
 	useJUnitPlatform()
 	systemProperty 'ghidra.install.dir', new File(ghidraInstallDir).getCanonicalPath()
 	systemProperty 'fixture.dir', file('test-fixtures/symbols').absolutePath
+	// The integration tests depend on which fixture binaries exist.
+	inputs.files(fileTree('test-fixtures/symbols')).withPropertyName('fixtures')
 	systemProperty 'java.awt.headless', 'true'
 	systemProperty 'banger.dump', project.hasProperty('dump').toString()
 	maxHeapSize = '2g'

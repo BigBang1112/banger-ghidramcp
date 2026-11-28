@@ -88,8 +88,8 @@ public class BangerMcpServe extends GhidraScript {
 		if (currentProgram != null) {
 			programs.add(currentProgram);
 		}
-		BangerMcp.Server server = BangerMcp.createServer(
-			new FixedGhidraEnv(state.getProject(), programs), port, policy, token);
+		FixedGhidraEnv env = new FixedGhidraEnv(state.getProject(), programs, true);
+		BangerMcp.Server server = BangerMcp.createServer(env, port, policy, token);
 		server.start();
 		println("BangerMCP listening on " + server.host().endpoint() + " (" +
 			server.registry().list().size() + " tools, writes " + (w ? "on" : "off") +
@@ -97,8 +97,12 @@ public class BangerMcpServe extends GhidraScript {
 
 		long deadline = seconds > 0 ? System.currentTimeMillis() + seconds * 1000 : Long.MAX_VALUE;
 		try {
-			while (!monitor.isCancelled() && System.currentTimeMillis() < deadline) {
+			while (!monitor.isCancelled() && !env.shutdownRequested() &&
+				System.currentTimeMillis() < deadline) {
 				Thread.sleep(250);
+			}
+			if (env.shutdownRequested()) {
+				Thread.sleep(500); // let the shutdown reply reach the client
 			}
 		}
 		finally {

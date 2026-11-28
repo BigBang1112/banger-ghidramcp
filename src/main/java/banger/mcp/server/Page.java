@@ -37,6 +37,15 @@ public final class Page {
 			throw new ToolException("Cursor is past the end of the list; start again without a cursor.");
 		}
 		int end = Math.min(items.size(), offset + limit);
+		// Stop early rather than exceed the size budget: a cut-off JSON result is unusable.
+		int chars = 0;
+		for (int i = offset; i < end; i++) {
+			chars += GSON.toJson(items.get(i)).length() + 1;
+			if (chars > MAX_PAGE_CHARS && i > offset) {
+				end = i;
+				break;
+			}
+		}
 
 		Map<String, Object> out = new LinkedHashMap<>(extras);
 		out.put("total", items.size());
@@ -44,6 +53,11 @@ public final class Page {
 		out.put("next_cursor", end < items.size() ? Integer.toString(end) : null);
 		return out;
 	}
+
+	/** Size budget per page, well below ToolRegistry's hard cap. */
+	static final int MAX_PAGE_CHARS = 120_000;
+
+	private static final com.google.gson.Gson GSON = new com.google.gson.Gson();
 
 	/** Decodes an offset cursor (0 when absent). */
 	public static int decode(String cursor) {

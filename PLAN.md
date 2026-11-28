@@ -5,7 +5,7 @@ A Ghidra extension that installs in one step and runs an **MCP server inside Ghi
 1. **Symbolized builds**: programs with PDB, DWARF or exported symbols. The tools look things up by symbol name first and treat addresses as the fallback.
 2. **High-quality version tracking (VT)**: matching and diffing two builds of the same software, using symbols as the strongest evidence.
 
-Status: **M4 done** (2026-11-28). 48 tools. The symbols-first pipeline (two custom correlators, name normalization, rename-aware acceptance, implied matches, conflict resolution), the change classifier, and the patch-diff report. Next: M5 (quality report, unmatched suggestions, MCP resources, CI).
+Status: **M5 done** (2026-11-28), except the release itself, because nothing is committed yet by choice. 47 tools. Quality report, unmatched-function suggestions with manual matches, DWARF fixtures and tests, an install smoke test, and CI workflows. Some tools were merged to save model context. MCP resources are deferred.
 
 ---
 
@@ -169,12 +169,12 @@ Transactions roll back on failure. Ghidra's own `withTransaction(callback)` comm
 | Tool | Purpose |
 |---|---|
 | `vt_preflight` | Checks a source and destination pair: same language, both analyzed, symbol coverage on each side, and warnings (for example "destination has no PDB: symbol correlator will be weak") |
-| `vt_create_session` / `vt_open_session` / `vt_list_sessions` | Manage `VTSession` objects in the project |
+| `vt_create_session` / `vt_list_sessions` / `vt_session_info` | Manage `VTSession` objects in the project (`vt_open_session` was merged into `vt_session_info` in M5) |
 | `vt_run_pipeline` | **Job.** Runs a named pipeline (`symbols-first` by default, see §6) with thresholds and an auto-accept policy |
 | `vt_run_correlator` | **Job.** Runs a single correlator for expert use |
 | `vt_matches` | Lists and filters matches by status, correlator, score, confidence, match type, change class, or name |
 | `vt_match_detail` | Both functions side by side, a unified **decompiler diff**, an instruction diff, score breakdown, and competing matches |
-| `vt_accept` / `vt_reject` / `vt_clear` | By match ID or by filter. Bulk actions are gated by the destructive setting. |
+| `vt_set_status` (`accept` / `reject` / `clear`) | By match ID or by filter. Accepting an unknown pair creates a manual match. Clearing by filter is destructive. (These were three tools before M5.) |
 | `vt_apply_markup` | Ports names, signatures, comments, data types, labels and parameter names from source to destination, with configurable apply options |
 | `vt_unmatched` | Unmatched functions or data on either side, with ranked **candidate suggestions** |
 | `vt_diff_report` | **Job.** A patch-diff summary: identical, unchanged-after-normalization, changed (ranked by change size), added, removed, renamed. Output as Markdown or JSON. |
@@ -301,7 +301,7 @@ BangerGhidraMCP/
 | **M2: Writes and context** ✅ | §5.3, tool plugin (current location, goto), options panel, Origin and token filters | Done: 15 write integration tests (undo, all-or-nothing batches, policy gates, decompiler variable edits); undo, rollback, token and policy verified over HTTP in headless Ghidra 12.2. GUI-only parts (current_location, goto, options panel) not yet checked by hand. |
 | **M3: VT foundation** ✅ | Session tools, built-in correlators as jobs, `vt_matches`, `vt_match_detail`, accept/reject, markup apply | Done: an 8-step v1→v2 workflow test (annotate, correlate, review, accept, transfer markup, undo, save, reopen) passes, and the VT flow was verified over HTTP in headless Ghidra 12.2. Learned: Ghidra's markup apply ignores its action argument and reads only options, so the action is converted into options; session and destination share one undo history (undo names get an `<object>: ` prefix). |
 | **M4: Symbols-first VT** ✅ | Custom correlators, normalizer, pipeline, conflict resolver, change classifier, `vt_diff_report` | Done on the MSVC+PDB fixture pair: **100% precision, 100% recall** (74/74 function pairs, 0 wrong), measured against ground truth computed independently from the PDB names plus the known rename. The diff report finds exactly the 3 changed functions, the 1 added function and the 1 rename, with no false "changed". Verified in headless Ghidra 12.2 with the built zip (custom correlators discovered from the shaded jar). Caveat: one small fixture; DWARF and larger real-world pairs are M5/M6. |
-| **M5: Quality and polish** | `vt_quality_report`, `vt_unmatched` suggestions, headless script, MCP resources, README with GIF | Install smoke test passes in CI; v1.0.0 released |
+| **M5: Quality and polish** ✅ (no release) | `vt_quality_report`, `vt_unmatched` suggestions, headless script, MCP resources, README with GIF | Done: quality report (blind replay of bytes/instructions/mnemonics/data against name truth, by size, plus a session audit), `vt_unmatched` with call-graph, proposal and name evidence, manual matches, the headless `shutdown` tool, ELF+DWARF fixtures (built with zig locally, g++ in CI), the DWARF pipeline at **100% precision and recall over 470 function pairs**, the install smoke test (passes locally against the built zip), CI and release workflows, and the weekly Ghidra watcher. Not done: **CI has never run** (no commits or remote by choice); **no v1.0.0** (needs a tag); MCP resources deferred (tools cover the same data; client support varies); no GIF. |
 | **M6 (stretch)** | Optional BSim-backed suggestions for unmatched functions; MSVC+PDB VT fixtures (Windows CI runner); a 12.1.x build in the matrix | — |
 
 ---

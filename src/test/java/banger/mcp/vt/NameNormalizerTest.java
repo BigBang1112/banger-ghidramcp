@@ -32,6 +32,14 @@ class NameNormalizerTest {
 	}
 
 	@Test
+	void ghidraDwarfAnonymousNames() {
+		same("anon_unknown.dwarf_5fef::itanium_demangle::PointerType::hasRHSComponentSlow",
+			"anon_unknown.dwarf_606c::itanium_demangle::PointerType::hasRHSComponentSlow");
+		same("anon_struct.dwarf_1a2b", "anon_struct.dwarf_ffff");
+		same("fixture::anon_unknown_8::hidden_helper", "fixture::anon_unknown_9::hidden_helper");
+	}
+
+	@Test
 	void realDifferencesSurvive() {
 		assertFalse(n.normalize("fixture::checksum").equals(n.normalize("fixture::crc")));
 		assertFalse(n.normalize("{lambda(int)#1}").equals(n.normalize("{lambda(char)#1}")));

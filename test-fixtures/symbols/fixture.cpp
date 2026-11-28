@@ -1,11 +1,16 @@
 // Fixture for BangerGhidraMCP integration tests: a small program with rich symbols.
 // Exercises namespaces, classes, virtual methods, overloads, a lambda, an anonymous
-// namespace, global data, strings and a struct type. Rebuild with build-msvc.bat.
+// namespace, global data, strings and a struct type. Build with build-msvc.bat (PE + PDB) or
+// build-dwarf.sh (ELF + DWARF, GCC/Clang/zig).
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
+#ifdef _MSC_VER
 #define NOINLINE __declspec(noinline)
+#else
+#define NOINLINE __attribute__((noinline))
+#endif
 
 namespace fixture {
 

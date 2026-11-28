@@ -6,7 +6,7 @@ An MCP server that runs **inside Ghidra**, so AI assistants such as Claude Code 
 - Speaks both MCP protocol generations (2025-11-25 and earlier, and the stateless 2026-07-28 revision) on one URL.
 - Listens on `127.0.0.1` only and rejects browser origins and foreign `Host` headers.
 
-> Status: early development (milestone M4: read tools, edits, UI context, manual and automatic version tracking, patch-diff reports). See [PLAN.md](PLAN.md) for the roadmap.
+> Status: milestones M0–M5 done (read tools, edits, UI context, manual and automatic version tracking, patch-diff and quality reports, CI). Not yet released. See [PLAN.md](PLAN.md) for the roadmap.
 
 ## Requirements
 
@@ -59,7 +59,7 @@ The script serves until you press Ctrl+C. Optional arguments:
 - `destructive=true` allows destructive operations.
 - `token=<secret>` requires a bearer token.
 
-Without `-readOnly`, edits are kept only if you call `save_program`.
+Without `-readOnly`, edits are kept only if you call `save_program`. The `shutdown` tool stops a headless server cleanly.
 
 ## Tools
 
@@ -104,15 +104,15 @@ Version tracking matches an older, annotated build (the *source*) against a newe
 
 | Tool | Purpose |
 |---|---|
-| `vt_create_session` / `vt_open_session` / `vt_list_sessions` / `vt_session_info` | Manage sessions |
+| `vt_create_session` / `vt_list_sessions` / `vt_session_info` | Manage sessions (`vt_session_info` opens one from the project) |
 | `vt_list_correlators` | All of Ghidra's matchers (symbol name, exact bytes/instructions/mnemonics, data, references, duplicates, similar names, BSim) with their options |
 | `vt_run_correlator` | Runs one as a background job; skips already-accepted functions by default |
 | `vt_matches` | Matches with scores; filter by status, type, correlator, score, name |
 | `vt_match_detail` | Decompiler diff of both sides (a pure rename counts as identical), every correlator's score, competing matches, markup items |
-| `vt_accept` / `vt_reject` / `vt_clear` | By match id or by filter (a bulk `vt_clear` is destructive) |
+| `vt_set_status` | `accept`, `reject` or `clear` by match id or filter. Accepting an id no correlator proposed creates a manual match. Clearing by filter is destructive. |
 | `vt_apply_markup` | Transfers names, signatures, comments, labels and data types; by default it keeps real names already in the destination |
 | `vt_save_session` | Saves the session and the destination program |
-| `job_status` / `job_cancel` / `list_jobs` | Background jobs (`wait_seconds` avoids polling) |
+| `job_status` / `job_cancel` | Background jobs (`wait_seconds` avoids polling; without `job_id`, lists jobs) |
 
 **Automatic, symbols-first** (recommended for builds with PDB or DWARF):
 
@@ -121,6 +121,8 @@ Version tracking matches an older, annotated build (the *source*) against a newe
 | `vt_preflight` | Same language? Both analyzed? Destination writable? How well is each side symbolized? |
 | `vt_run_pipeline` | One call. Creates the session if you pass `source` and `destination`, then runs the steps below. |
 | `vt_diff_report` | Patch diff as Markdown or JSON (details below) |
+| `vt_quality_report` | How trustworthy is non-name evidence here? Replays exact bytes, instructions, mnemonics and data blind, and scores them against the names by size; also audits a session's accepted matches against the names |
+| `vt_unmatched` | Functions with no accepted match, each with ranked candidates and reasons (correlator proposals, call-graph position, similar names, size) |
 
 The steps `vt_run_pipeline` runs, in order:
 1. Exact mangled names.
@@ -143,7 +145,7 @@ It also lists functions that exist in only one build, and renamed functions.
 
 The two custom correlators (*BangerMCP: Exact Mangled Name Match* and *BangerMCP: Normalized Symbol Name Match*) also show up in Ghidra's own Version Tracking tool. The normalization rules are in [normalization-rules.json](src/main/resources/banger/mcp/vt/normalization-rules.json).
 
-**Manual:** `vt_run_correlator` with "Exact Symbol Name Match", then "Exact Function Bytes Match". Review with `vt_matches`, then use `vt_accept` and `vt_apply_markup`.
+**Manual:** `vt_run_correlator` with "Exact Symbol Name Match", then "Exact Function Bytes Match". Review with `vt_matches`, then use `vt_set_status` and `vt_apply_markup`.
 
 Version tracking writes into the destination, so it can't be read-only. When headless, run without `-readOnly`.
 
@@ -157,7 +159,17 @@ gradlew buildExtension      # -> dist/BangerGhidraMCP-<version>-ghidra_12.2.zip
 gradlew test
 ```
 
-The integration tests start a real headless Ghidra in the test JVM and analyze `test-fixtures/symbols/fixture.exe` and `fixture_v2.exe`. These are two builds of a small C++ program with PDBs, where v2 changes, adds and renames functions. Build them first with `test-fixtures\symbols\build-msvc.bat` (needs Visual Studio); without them the integration tests are skipped. `gradlew test -Pdump` also writes tool output to `build/it-ghidra/tool-dump.txt` and `vt-dump.txt`.
+The integration tests start a real headless Ghidra in the test JVM and analyze two versions of a small C++ program ([fixture.cpp](test-fixtures/symbols/fixture.cpp)); v2 changes, adds and renames functions. There are two flavors, and each test class skips when its flavor isn't built:
+- **MSVC PE + PDB:** `test-fixtures\symbols\build-msvc.bat` (needs Visual Studio). Used by all integration tests.
+- **ELF + DWARF:** `sh test-fixtures/symbols/build-dwarf.sh` (uses g++, clang++ or `zig c++`). Used by the DWARF read tests and the version tracking pipeline tests.
+
+`gradlew test -Pdump` also writes tool output to `build/it-ghidra/tool-dump.txt` and `vt-dump.txt`.
+
+`ci/smoke-test.sh <ghidra-dir> <zip> <v1> <v2>` installs a built zip into a throwaway Ghidra settings folder and drives a headless server over HTTP. It runs on Linux and on Git Bash for Windows.
+
+## CI
+
+[.github/workflows/build.yml](.github/workflows/build.yml) runs on Ubuntu. It downloads Ghidra 12.2 (checking its SHA-256), builds the DWARF fixtures with g++, runs the tests, runs the install smoke test, and uploads the zip. On a `v*` tag it attaches the zip to a GitHub release. [ghidra-watch.yml](.github/workflows/ghidra-watch.yml) opens an issue each week when a newer Ghidra is out, because extensions must match the Ghidra version exactly.
 
 Gradle must run on JDK 25. Third-party libraries (MCP SDK, Jetty, Jackson, Reactor) are relocated under `banger.shaded.*`, so they cannot clash with other extensions.
 

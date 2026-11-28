@@ -3,6 +3,7 @@ package banger.mcp.server;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
 import java.util.Map;
@@ -25,6 +26,16 @@ class PageTest {
 			new ToolArgs(Map.of("limit", 10, "cursor", "20")), Map.of());
 		assertEquals(ITEMS.subList(20, 25), last.get("items"));
 		assertNull(last.get("next_cursor"));
+	}
+
+	@Test
+	void largePagesStopBeforeTheSizeBudget() {
+		String big = "x".repeat(10_000);
+		List<String> rows = IntStream.range(0, 100).mapToObj(i -> big).toList();
+		Map<String, Object> page = Page.of("items", rows, new ToolArgs(Map.of("limit", 100)), Map.of());
+		int n = ((List<?>) page.get("items")).size();
+		assertTrue(n < 100 && n > 5, "page of " + n);
+		assertEquals(Integer.toString(n), page.get("next_cursor"));
 	}
 
 	@Test

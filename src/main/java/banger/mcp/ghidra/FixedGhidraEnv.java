@@ -12,9 +12,17 @@ public final class FixedGhidraEnv implements GhidraEnv {
 
 	private final Project project;
 	private final List<Program> programs = new CopyOnWriteArrayList<>();
+	private final boolean shutdownAllowed;
+	private volatile boolean shutdownRequested;
 
 	public FixedGhidraEnv(Project project, List<Program> programs) {
+		this(project, programs, false);
+	}
+
+	/** @param shutdownAllowed whether the shutdown tool may stop this server (headless script) */
+	public FixedGhidraEnv(Project project, List<Program> programs, boolean shutdownAllowed) {
 		this.project = project;
+		this.shutdownAllowed = shutdownAllowed;
 		programs.stream().filter(Objects::nonNull).forEach(this.programs::add);
 	}
 
@@ -26,5 +34,17 @@ public final class FixedGhidraEnv implements GhidraEnv {
 	@Override
 	public List<Program> openPrograms() {
 		return List.copyOf(programs);
+	}
+
+	@Override
+	public boolean requestShutdown() {
+		if (shutdownAllowed) {
+			shutdownRequested = true;
+		}
+		return shutdownAllowed;
+	}
+
+	public boolean shutdownRequested() {
+		return shutdownRequested;
 	}
 }

@@ -1,0 +1,31 @@
+name: ghidra-watch
+
+# Weekly: when Ghidra publishes a release that the build matrix does not cover yet, open an
+# issue so a zip for it can be added (extensions must match the Ghidra version exactly).
+on:
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  issues: write
+  contents: read
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compare latest Ghidra with the build matrix
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          latest=$(gh api repos/NationalSecurityAgency/ghidra/releases/latest --jq .tag_name | sed -E 's/^Ghidra_([0-9.]+)_build$/\1/')
+          echo "Latest Ghidra: $latest"
+          if grep -q "ghidra: '$latest'" .github/workflows/build.yml; then
+            echo "Already built for $latest"; exit 0
+          fi
+          title="Add a build for Ghidra $latest"
+          if gh issue list --state open --search "$title in:title" --json number --jq 'length' | grep -q '^0$'; then
+            gh issue create --title "$title" --body "Ghidra $latest was released. Add it to the matrix in .github/workflows/build.yml (version, date, SHA-256 from the release page), check the JDK it requires, and run the tests."
+          fi

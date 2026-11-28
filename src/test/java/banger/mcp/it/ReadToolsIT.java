@@ -62,10 +62,11 @@ class ReadToolsIT {
 
 	@Test
 	void listProgramsShowsTheFixture() {
-		JsonObject r = obj("list_programs", Map.of());
-		JsonObject first = r.getAsJsonArray("programs").get(0).getAsJsonObject();
-		assertEquals("/fixture.exe", first.get("path").getAsString());
-		assertTrue(first.get("open").getAsBoolean());
+		// The test project is shared with other test classes, so look the row up.
+		JsonObject r = obj("list_programs", Map.of("query", "/fixture.exe", "mode", "exact"));
+		JsonObject row = r.getAsJsonArray("programs").get(0).getAsJsonObject();
+		assertEquals("/fixture.exe", row.get("path").getAsString());
+		assertTrue(row.get("open").getAsBoolean());
 	}
 
 	@Test

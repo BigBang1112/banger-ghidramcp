@@ -43,6 +43,18 @@ public final class CoreTools {
 				"versions and the active project name.",
 			Schema.empty(), ToolDef.Hints.READ_ONLY, args -> ping(ctx)));
 
+		registry.register(new ToolDef("shutdown", "Shut down headless server",
+			"Stops a headless server (started with the BangerMcpServe.java script) after this " +
+				"reply. Unsaved changes are lost; call save_program or vt_save_session first. Not " +
+				"available in the Ghidra GUI.",
+			Schema.empty(), new ToolDef.Hints(false, false, true), args -> {
+				if (!ctx.env().requestShutdown()) {
+					throw new ToolException("shutdown only works for headless servers; in Ghidra use " +
+						"Tools > BangerMCP or disable the plugin.");
+				}
+				return ToolResult.json(Map.of("stopping", true));
+			}));
+
 		registry.register(new ToolDef("list_programs", "List programs",
 			"Lists the programs in the active Ghidra project, including ones that are not open. " +
 				"Each entry has the project path (use it as the 'program' argument of other tools), " +

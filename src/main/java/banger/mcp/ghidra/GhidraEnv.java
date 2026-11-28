@@ -36,4 +36,12 @@ public interface GhidraEnv {
 	default boolean goTo(Program program, Address address) {
 		return false;
 	}
+
+	/**
+	 * Asks a headless server to stop. Returns false where that is not supported (in the GUI
+	 * the server's life follows the plugin).
+	 */
+	default boolean requestShutdown() {
+		return false;
+	}
 }

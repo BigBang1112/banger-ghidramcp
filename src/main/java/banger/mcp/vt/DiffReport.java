@@ -57,7 +57,10 @@ public final class DiffReport {
 				(!opt.includeThunks() && (sf.isThunk() || df.isThunk()))) {
 				continue;
 			}
-			if (!NameNormalizer.get().normalize(sf.getName(true)).equals(NameNormalizer.get().normalize(df.getName(true)))) {
+			NameNormalizer nn = NameNormalizer.get();
+			// A rename needs real names on both sides (FUN_x -> FUN_y is just a move).
+			if (nn.isEvidence(sf.getSymbol()) && nn.isEvidence(df.getSymbol()) &&
+				!nn.normalize(sf.getName(true)).equals(nn.normalize(df.getName(true)))) {
 				Map<String, Object> r = new LinkedHashMap<>();
 				r.put("source", sf.getName(true));
 				r.put("destination", df.getName(true));

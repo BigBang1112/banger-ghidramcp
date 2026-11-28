@@ -91,7 +91,7 @@ final class GhidraFixture {
 	private static Throwable failure;
 
 	private final GhidraProject project;
-	private final Session read;
+	private Session read;
 	private Session writable;
 	private final java.util.Map<String, Session> pairs = new java.util.HashMap<>();
 
@@ -99,6 +99,35 @@ final class GhidraFixture {
 		File dir = fixtureExe().getParentFile();
 		return fixtureExe().isFile() && new File(dir, "fixture.pdb").isFile() &&
 			new File(dir, "fixture_v2.exe").isFile() && new File(dir, "fixture_v2.pdb").isFile();
+	}
+
+	/** Which build of the fixture: MSVC PE + PDB (Windows) or ELF + DWARF (GCC/Clang/zig). */
+	enum Flavor {
+		MSVC("fixture.exe", "fixture_v2.exe"), DWARF("fixture_dwarf", "fixture_dwarf_v2");
+
+		final String v1;
+		final String v2;
+
+		Flavor(String v1, String v2) {
+			this.v1 = v1;
+			this.v2 = v2;
+		}
+
+		File file(String name) {
+			return new File(System.getProperty("fixture.dir", "test-fixtures/symbols"), name);
+		}
+
+		boolean available() {
+			if (this == MSVC) {
+				return fixtureAvailable();
+			}
+			return file(v1).isFile() && file(v2).isFile();
+		}
+	}
+
+	/** Ghidra can be started when any fixture flavor is built. */
+	static boolean anyAvailable() {
+		return Flavor.MSVC.available() || Flavor.DWARF.available();
 	}
 
 	static File fixtureExe() {
@@ -136,10 +165,18 @@ final class GhidraFixture {
 			"it_" + ProcessHandle.current().pid(), true);
 		// Analyzers that run scripts need the OSGi bundle host, as in analyzeHeadless.
 		GhidraScriptUtil.acquireBundleHostReference();
-		read = new Session(project, importAnalyzed(fixtureExe(), "fixture.exe"));
 	}
 
-	Session read() {
+	/** The MSVC fixture for read-only tests (imported on first use). */
+	synchronized Session read() {
+		if (read == null) {
+			try {
+				read = new Session(project, importAnalyzed(fixtureExe(), "fixture.exe"));
+			}
+			catch (Exception e) {
+				throw new IllegalStateException("Cannot import " + fixtureExe(), e);
+			}
+		}
 		return read;
 	}
 
@@ -155,14 +192,28 @@ final class GhidraFixture {
 		return pair("vt");
 	}
 
-	/** A separate v1/v2 pair ("/<prefix>_v1.exe", "/<prefix>_v2.exe") so tests do not share edits. */
-	synchronized Session pair(String prefix) throws Exception {
+	/** A separate v1/v2 MSVC pair ("/<prefix>_v1.exe", "/<prefix>_v2.exe") so tests do not share edits. */
+	Session pair(String prefix) throws Exception {
+		return pair(prefix, Flavor.MSVC);
+	}
+
+	/** A separate v1/v2 pair of the given flavor, named "/<prefix>_v1.exe" and "/<prefix>_v2.exe". */
+	synchronized Session pair(String prefix, Flavor flavor) throws Exception {
 		Session s = pairs.get(prefix);
 		if (s == null) {
-			File v2 = new File(fixtureExe().getParentFile(), "fixture_v2.exe");
-			s = new Session(project, importAnalyzed(fixtureExe(), prefix + "_v1.exe"),
-				importAnalyzed(v2, prefix + "_v2.exe"));
+			s = new Session(project, importAnalyzed(flavor.file(flavor.v1), prefix + "_v1.exe"),
+				importAnalyzed(flavor.file(flavor.v2), prefix + "_v2.exe"));
 			pairs.put(prefix, s);
+		}
+		return s;
+	}
+
+	/** One analyzed program of the given flavor (v1), on its own. */
+	synchronized Session single(String name, Flavor flavor) throws Exception {
+		Session s = pairs.get(name);
+		if (s == null) {
+			s = new Session(project, importAnalyzed(flavor.file(flavor.v1), name));
+			pairs.put(name, s);
 		}
 		return s;
 	}
@@ -193,14 +244,14 @@ final class GhidraFixture {
 	// Shortcuts to the read-only session, used by ReadToolsIT and ToolDumpIT.
 
 	String call(String tool, Map<String, Object> args) {
-		return read.call(tool, args);
+		return read().call(tool, args);
 	}
 
 	ToolResult callRaw(String tool, Map<String, Object> args) {
-		return read.callRaw(tool, args);
+		return read().callRaw(tool, args);
 	}
 
 	JsonElement json(String tool, Map<String, Object> args) {
-		return read.json(tool, args);
+		return read().json(tool, args);
 	}
 }

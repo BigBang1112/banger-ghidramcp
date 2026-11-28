@@ -32,6 +32,18 @@
       "description": "Block scope numbers: func::__l2::<lambda>"
     },
     {
+      "name": "ghidra_dwarf_anonymous_offset",
+      "pattern": "\\b(anon_[a-z]+)\\.dwarf_[0-9a-fA-F]+",
+      "replacement": "$1.dwarf_*",
+      "description": "Ghidra's DWARF importer names anonymous namespaces and types after their DIE offset, which moves between builds: anon_unknown.dwarf_5fef"
+    },
+    {
+      "name": "ghidra_anonymous_namespace_ordinal",
+      "pattern": "\\banon_unknown_\\d+\\b",
+      "replacement": "anon_unknown_N",
+      "description": "Ghidra numbers nested anonymous namespaces: fixture::anon_unknown_8"
+    },
+    {
       "name": "gcc_lambda_ordinal",
       "pattern": "\\{lambda\\(([^)]*)\\)#\\d+\\}",
       "replacement": "{lambda($1)#N}",
