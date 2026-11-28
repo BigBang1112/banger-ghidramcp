@@ -1,6 +1,7 @@
 package banger.mcp.ghidra;
 
 import banger.mcp.server.ToolArgs;
+import banger.mcp.server.ToolPolicy;
 import ghidra.program.model.listing.Program;
 
 /** Shared services handed to every tool group; closed when the server stops. */
@@ -8,9 +9,18 @@ public final class GhidraContext implements AutoCloseable {
 
 	private final ProgramResolver programs;
 	private final DecompilerPool decompilers = new DecompilerPool();
+	private volatile ToolPolicy policy = ToolPolicy.DEFAULT;
 
 	public GhidraContext(GhidraEnv env) {
 		this.programs = new ProgramResolver(env);
+	}
+
+	public ToolPolicy policy() {
+		return policy;
+	}
+
+	public void policy(ToolPolicy p) {
+		this.policy = p == null ? ToolPolicy.DEFAULT : p;
 	}
 
 	public GhidraEnv env() {

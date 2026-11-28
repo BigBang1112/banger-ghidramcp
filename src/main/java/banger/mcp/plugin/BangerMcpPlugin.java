@@ -3,22 +3,29 @@ package banger.mcp.plugin;
 import java.awt.datatransfer.StringSelection;
 import java.util.function.Consumer;
 
+import banger.mcp.ghidra.UiContext;
 import banger.mcp.server.ServerInfo;
 import docking.action.builder.ActionBuilder;
 import docking.dnd.GClipboard;
 import ghidra.MiscellaneousPluginPackage;
 import ghidra.app.plugin.PluginCategoryNames;
+import ghidra.app.plugin.ProgramPlugin;
 import ghidra.framework.main.ApplicationLevelPlugin;
-import ghidra.framework.plugintool.Plugin;
+import ghidra.framework.options.OptionsChangeListener;
+import ghidra.framework.options.ToolOptions;
 import ghidra.framework.plugintool.PluginInfo;
 import ghidra.framework.plugintool.PluginTool;
 import ghidra.framework.plugintool.util.PluginStatus;
+import ghidra.program.model.listing.Program;
+import ghidra.program.util.ProgramLocation;
+import ghidra.program.util.ProgramSelection;
+import ghidra.util.HelpLocation;
 import ghidra.util.Swing;
 
 /**
- * Runs the BangerMCP server while enabled. Can be added to CodeBrowser (Ghidra offers it
- * automatically after the extension is installed) and/or the project window; all instances
- * share one server.
+ * Runs the BangerMCP server while enabled, and tells it where the user is. Can be added to
+ * CodeBrowser (Ghidra offers it automatically after the extension is installed) and/or the
+ * project window; all instances share one server.
  */
 //@formatter:off
 @PluginInfo(
@@ -30,12 +37,21 @@ import ghidra.util.Swing;
 		"the programs in this project. Built for binaries with symbols and for version tracking."
 )
 //@formatter:on
-public class BangerMcpPlugin extends Plugin implements ApplicationLevelPlugin {
+public class BangerMcpPlugin extends ProgramPlugin implements ApplicationLevelPlugin, OptionsChangeListener {
+
+	static final String OPTIONS = "BangerMCP";
+	static final String O_PORT = "Port";
+	static final String O_AUTOSTART = "Start Automatically";
+	static final String O_WRITES = "Allow Write Operations";
+	static final String O_DESTRUCTIVE = "Allow Destructive Operations";
+	static final String O_REQUIRE_TOKEN = "Require Bearer Token";
+	static final String O_TOKEN = "Bearer Token";
 
 	private static final String MENU = "BangerMCP";
 
 	private final Consumer<String> statusListener = this::showStatus;
 	private McpStatusProvider statusProvider;
+	private ToolOptions options;
 
 	public BangerMcpPlugin(PluginTool tool) {
 		super(tool);
@@ -47,11 +63,16 @@ public class BangerMcpPlugin extends Plugin implements ApplicationLevelPlugin {
 		statusProvider = new McpStatusProvider(tool, getName());
 		tool.addComponentProvider(statusProvider, false);
 		createActions();
+		registerOptions();
 		McpServerManager.get().attach(this, statusListener);
 	}
 
 	@Override
 	protected void dispose() {
+		UiContext.clear(tool);
+		if (options != null) {
+			options.removeOptionsChangeListener(this);
+		}
 		McpServerManager.get().detach(this, statusListener);
 		if (statusProvider != null) {
 			statusProvider.dispose();
@@ -59,6 +80,81 @@ public class BangerMcpPlugin extends Plugin implements ApplicationLevelPlugin {
 		}
 		super.dispose();
 	}
+
+	// ---------------------------------------------------------------------------------------
+	// Where the user is (listing and decompiler both report through these)
+
+	@Override
+	protected void locationChanged(ProgramLocation loc) {
+		publish();
+	}
+
+	@Override
+	protected void selectionChanged(ProgramSelection sel) {
+		publish();
+	}
+
+	@Override
+	protected void programActivated(Program program) {
+		publish();
+	}
+
+	@Override
+	protected void programDeactivated(Program program) {
+		UiContext.clear(tool);
+	}
+
+	private void publish() {
+		if (currentProgram != null) {
+			UiContext.publish(new UiContext(tool, currentProgram, currentLocation, currentSelection,
+				System.currentTimeMillis()));
+		}
+	}
+
+	// ---------------------------------------------------------------------------------------
+	// Options (Edit > Tool Options > BangerMCP), persisted application-wide by Settings
+
+	private void registerOptions() {
+		options = tool.getOptions(OPTIONS);
+		HelpLocation help = new HelpLocation("BangerMCP", "Options");
+		Settings s = McpServerManager.get().settings();
+		options.registerOption(O_PORT, Settings.DEFAULTS.port(), help,
+			"TCP port on 127.0.0.1. The " + Settings.PORT_ENV + " environment variable overrides it.");
+		options.registerOption(O_AUTOSTART, Settings.DEFAULTS.autoStart(), help,
+			"Start the server when Ghidra opens a tool with this plugin.");
+		options.registerOption(O_WRITES, Settings.DEFAULTS.allowWrites(), help,
+			"Allow tools that modify programs (rename, comments, types...). Every edit can be undone.");
+		options.registerOption(O_DESTRUCTIVE, Settings.DEFAULTS.allowDestructive(), help,
+			"Allow operations that remove or overwrite information, such as clearing conflicting data.");
+		options.registerOption(O_REQUIRE_TOKEN, Settings.DEFAULTS.requireToken(), help,
+			"Require clients to send 'Authorization: Bearer <token>'. Protects against other local programs.");
+		options.registerOption(O_TOKEN, "", help,
+			"The bearer token. Generated automatically when required and empty.");
+		// Show the stored (application-wide) values in this tool.
+		options.setInt(O_PORT, s.port());
+		options.setBoolean(O_AUTOSTART, s.autoStart());
+		options.setBoolean(O_WRITES, s.allowWrites());
+		options.setBoolean(O_DESTRUCTIVE, s.allowDestructive());
+		options.setBoolean(O_REQUIRE_TOKEN, s.requireToken());
+		options.setString(O_TOKEN, s.token());
+		options.addOptionsChangeListener(this);
+	}
+
+	@Override
+	public void optionsChanged(ToolOptions opts, String name, Object oldValue, Object newValue) {
+		Settings s = new Settings(opts.getInt(O_PORT, Settings.DEFAULTS.port()),
+			opts.getBoolean(O_AUTOSTART, true), opts.getBoolean(O_WRITES, true),
+			opts.getBoolean(O_DESTRUCTIVE, false), opts.getBoolean(O_REQUIRE_TOKEN, false),
+			opts.getString(O_TOKEN, ""));
+		McpServerManager m = McpServerManager.get();
+		m.apply(s);
+		String token = m.settings().token();
+		if (!token.equals(opts.getString(O_TOKEN, ""))) {
+			opts.setString(O_TOKEN, token); // show a generated token
+		}
+	}
+
+	// ---------------------------------------------------------------------------------------
 
 	private void createActions() {
 		new ActionBuilder("BangerMCP Copy Claude Code Command", getName())
@@ -89,17 +185,23 @@ public class BangerMcpPlugin extends Plugin implements ApplicationLevelPlugin {
 	}
 
 	static String claudeCommand() {
-		return "claude mcp add --transport http " + ServerInfo.NAME + " " +
-			McpServerManager.get().endpoint();
+		McpServerManager m = McpServerManager.get();
+		String token = m.settings().effectiveToken();
+		return "claude mcp add --transport http " + ServerInfo.NAME + " " + m.endpoint() +
+			(token == null ? "" : " --header \"Authorization: Bearer " + token + "\"");
 	}
 
 	static String clientJson() {
+		McpServerManager m = McpServerManager.get();
+		String token = m.settings().effectiveToken();
+		String headers = token == null ? ""
+				: ", \"headers\": { \"Authorization\": \"Bearer " + token + "\" }";
 		return """
 			{
 			  "mcpServers": {
-			    "%s": { "type": "http", "url": "%s" }
+			    "%s": { "type": "http", "url": "%s"%s }
 			  }
-			}""".formatted(ServerInfo.NAME, McpServerManager.get().endpoint());
+			}""".formatted(ServerInfo.NAME, m.endpoint(), headers);
 	}
 
 	private void copy(String text) {
@@ -110,5 +212,4 @@ public class BangerMcpPlugin extends Plugin implements ApplicationLevelPlugin {
 	private void showStatus(String status) {
 		Swing.runLater(() -> tool.setStatusInfo(status));
 	}
-
 }

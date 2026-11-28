@@ -30,6 +30,7 @@ final class McpStatusProvider extends ComponentProvider {
 	private final GDLabel tools = new GDLabel();
 	private final GDLabel calls = new GDLabel();
 	private final GDLabel error = new GDLabel();
+	private final GDLabel access = new GDLabel();
 	private final JButton startStop = new JButton();
 	private final Timer refresh = new Timer(1000, e -> update());
 
@@ -48,7 +49,8 @@ final class McpStatusProvider extends ComponentProvider {
 		addRow(grid, 1, "Endpoint:", endpoint);
 		addRow(grid, 2, "Tools:", tools);
 		addRow(grid, 3, "Calls served:", calls);
-		addRow(grid, 4, "Last error:", error);
+		addRow(grid, 4, "Access:", access);
+		addRow(grid, 5, "Last error:", error);
 
 		JPanel buttons = new JPanel(new FlowLayout(FlowLayout.LEFT));
 		JButton copyClaude = new JButton("Copy Claude Code command");
@@ -103,6 +105,10 @@ final class McpStatusProvider extends ComponentProvider {
 		calls.setText(Long.toString(m.callCount()));
 		String err = m.lastError();
 		error.setText(err == null ? "none" : err);
+		Settings s = m.settings();
+		access.setText("writes " + (s.allowWrites() ? "on" : "off") + ", destructive " +
+			(s.allowDestructive() ? "on" : "off") + ", token " + (s.effectiveToken() != null ? "required" : "off") +
+			"   (Edit > Tool Options > BangerMCP)");
 		startStop.setText(running ? "Stop" : "Start");
 	}
 

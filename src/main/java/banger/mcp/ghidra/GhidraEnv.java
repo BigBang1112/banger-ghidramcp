@@ -3,6 +3,7 @@ package banger.mcp.ghidra;
 import java.util.List;
 
 import ghidra.framework.model.Project;
+import ghidra.program.model.address.Address;
 import ghidra.program.model.listing.Program;
 
 /**
@@ -20,5 +21,19 @@ public interface GhidraEnv {
 	/** The program the user is looking at, or null if unknown. */
 	default Program activeProgram() {
 		return null;
+	}
+
+	/** Where the user is in the UI, or null (always null headless). */
+	default UiContext uiContext() {
+		return null;
+	}
+
+	/**
+	 * Moves a tool showing {@code program} to {@code address}.
+	 *
+	 * @return false if no tool can navigate (e.g. headless)
+	 */
+	default boolean goTo(Program program, Address address) {
+		return false;
 	}
 }

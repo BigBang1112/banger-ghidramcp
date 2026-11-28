@@ -20,6 +20,7 @@ import ghidra.app.decompiler.component.DecompilerUtils;
 import ghidra.program.model.address.Address;
 import ghidra.program.model.listing.Function;
 import ghidra.program.model.listing.Program;
+import ghidra.program.model.pcode.HighFunction;
 import ghidra.util.task.TaskMonitor;
 
 /**
@@ -60,10 +61,28 @@ public final class DecompilerPool implements AutoCloseable {
 				return hit;
 			}
 		}
+		Decompiled d = toLines(run(f, timeoutSeconds));
+		synchronized (cache) {
+			cache.put(key, d);
+		}
+		return d;
+	}
+
+	/** A fresh (uncached) decompilation, for edits that need the decompiler's variables. */
+	public HighFunction highFunction(Function f, int timeoutSeconds) {
+		HighFunction hf = run(f, timeoutSeconds).getHighFunction();
+		if (hf == null) {
+			throw new ToolException("The decompiler produced no variable model for " + Fmt.qualified(f) + ".");
+		}
+		return hf;
+	}
+
+	private DecompileResults run(Function f, int timeoutSeconds) {
 		if (f.isExternal()) {
 			throw new ToolException(Fmt.qualified(f) + " is an external (imported) function; " +
 				"there is no code to decompile.");
 		}
+		Program program = f.getProgram();
 		Slot slot = slot(program);
 		DecompInterface ifc = acquire(slot, program);
 		try {
@@ -73,16 +92,12 @@ public final class DecompilerPool implements AutoCloseable {
 				if (r != null && r.isTimedOut()) {
 					msg = "timed out after " + timeoutSeconds + "s";
 				}
-				// A crashed decompiler process cannot be reused.
+				// A crashed or timed-out decompiler process cannot be reused.
 				discard(slot, ifc);
 				ifc = null;
 				throw new ToolException("Decompilation of " + Fmt.qualified(f) + " failed: " + msg);
 			}
-			Decompiled d = toLines(r);
-			synchronized (cache) {
-				cache.put(key, d);
-			}
-			return d;
+			return r;
 		}
 		finally {
 			if (ifc != null) {

@@ -38,6 +38,7 @@ public final class McpServerHost {
 	private final ToolRegistry registry;
 	private final ServerInfo info;
 	private final int requestedPort;
+	private volatile String bearerToken;
 
 	private Server jetty;
 	private ModernAdapter modern;
@@ -53,6 +54,12 @@ public final class McpServerHost {
 		this.registry = registry;
 		this.info = info;
 		this.requestedPort = port;
+	}
+
+	/** Requires {@code Authorization: Bearer <token>} on every request; null disables. Set before start. */
+	public McpServerHost bearerToken(String token) {
+		this.bearerToken = token;
+		return this;
 	}
 
 	public synchronized void start() throws Exception {
@@ -75,7 +82,7 @@ public final class McpServerHost {
 		ServletContextHandler context = new ServletContextHandler();
 		context.setContextPath("/");
 		ServletHolder holder =
-			new ServletHolder("mcp", new ProtocolRouter(modern.servlet(), legacy.servlet()));
+			new ServletHolder("mcp", new ProtocolRouter(modern.servlet(), legacy.servlet(), bearerToken));
 		holder.setAsyncSupported(true);
 		context.addServlet(holder, ENDPOINT);
 		server.setHandler(context);

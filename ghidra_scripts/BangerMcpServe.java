@@ -1,14 +1,19 @@
 // Runs the BangerMCP server headlessly until the script is cancelled (Ctrl+C) or a time limit.
 //
 // Usage:
-//   analyzeHeadless <projectDir> <projectName> -process -noanalysis -readOnly \
-//       -postScript BangerMcpServe.java [port=8790] [seconds=0]
+//   analyzeHeadless <projectDir> <projectName> -process <program> -noanalysis \
+//       -postScript BangerMcpServe.java [port=8790] [seconds=0] [writes=true] \
+//       [destructive=false] [token=<secret>]
 //
-//   port     TCP port on 127.0.0.1 (default 8790, or the BANGER_MCP_PORT environment variable)
-//   seconds  stop after this many seconds; 0 (default) serves until cancelled
+//   port         TCP port on 127.0.0.1 (default 8790, or the BANGER_MCP_PORT environment variable)
+//   seconds      stop after this many seconds; 0 (default) serves until cancelled
+//   writes       allow tools that modify programs (default true). Add -readOnly to
+//                analyzeHeadless to keep the project unchanged anyway.
+//   destructive  allow operations that remove or overwrite information (default false)
+//   token        require "Authorization: Bearer <token>" from clients
 //
-// Note: with -process, the script runs once per program; give a single program name after
-// -process to serve just once.
+// Windows .bat launchers split arguments at '=', so "port 8790" works as well as "port=8790".
+// With -process, the script runs once per program; name a single program to serve once.
 //@category BangerMCP
 //@runtime Java
 
@@ -17,6 +22,7 @@ import java.util.List;
 
 import banger.mcp.BangerMcp;
 import banger.mcp.ghidra.FixedGhidraEnv;
+import banger.mcp.server.ToolPolicy;
 import ghidra.app.script.GhidraScript;
 import ghidra.program.model.listing.Program;
 
@@ -24,13 +30,20 @@ public class BangerMcpServe extends GhidraScript {
 
 	@Override
 	protected void run() throws Exception {
+		// GhidraScript wraps run() in one transaction on currentProgram. While that stays open,
+		// every MCP edit would nest inside it: no undo steps and no rollback of failed batches.
+		end(true);
+
 		int port = BangerMcp.DEFAULT_PORT;
 		String envPort = System.getenv("BANGER_MCP_PORT");
 		if (envPort != null && !envPort.isBlank()) {
 			port = Integer.parseInt(envPort.trim());
 		}
 		long seconds = 0;
-		// Accept "key=value" and "key value": Windows .bat launchers split arguments at '='.
+		boolean writes = true;
+		boolean destructive = false;
+		String token = null;
+
 		String[] args = getScriptArgs();
 		for (int i = 0; i < args.length; i++) {
 			String key;
@@ -50,19 +63,37 @@ public class BangerMcpServe extends GhidraScript {
 			switch (key.trim()) {
 				case "port" -> port = Integer.parseInt(value.trim());
 				case "seconds" -> seconds = Long.parseLong(value.trim());
+				case "writes" -> writes = Boolean.parseBoolean(value.trim());
+				case "destructive" -> destructive = Boolean.parseBoolean(value.trim());
+				case "token" -> token = value.trim();
 				default -> throw new IllegalArgumentException("Unknown argument: " + key);
 			}
 		}
+
+		boolean w = writes;
+		boolean d = destructive;
+		ToolPolicy policy = new ToolPolicy() {
+			@Override
+			public boolean allowWrites() {
+				return w;
+			}
+
+			@Override
+			public boolean allowDestructive() {
+				return d;
+			}
+		};
 
 		List<Program> programs = new ArrayList<>();
 		if (currentProgram != null) {
 			programs.add(currentProgram);
 		}
-		BangerMcp.Server server =
-			BangerMcp.createServer(new FixedGhidraEnv(state.getProject(), programs), port);
+		BangerMcp.Server server = BangerMcp.createServer(
+			new FixedGhidraEnv(state.getProject(), programs), port, policy, token);
 		server.start();
 		println("BangerMCP listening on " + server.host().endpoint() + " (" +
-			server.registry().list().size() + " tools)");
+			server.registry().list().size() + " tools, writes " + (w ? "on" : "off") +
+			", destructive " + (d ? "on" : "off") + (token != null ? ", token required" : "") + ")");
 
 		long deadline = seconds > 0 ? System.currentTimeMillis() + seconds * 1000 : Long.MAX_VALUE;
 		try {

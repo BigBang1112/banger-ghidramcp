@@ -13,6 +13,7 @@ import banger.mcp.BangerMcp;
 import banger.mcp.ghidra.FixedGhidraEnv;
 import banger.mcp.ghidra.GhidraContext;
 import banger.mcp.server.ToolDef;
+import banger.mcp.server.ToolPolicy;
 import banger.mcp.server.ToolRegistry;
 import banger.mcp.server.ToolResult;
 import ghidra.GhidraApplicationLayout;
@@ -21,23 +22,77 @@ import ghidra.app.script.GhidraScriptUtil;
 import ghidra.base.project.GhidraProject;
 import ghidra.framework.Application;
 import ghidra.framework.HeadlessGhidraApplicationConfiguration;
+import ghidra.framework.model.DomainFile;
 import ghidra.program.model.listing.Program;
 import ghidra.program.util.GhidraProgramUtilities;
 import ghidra.util.task.TaskMonitor;
 
 /**
  * A real headless Ghidra with the MSVC fixture imported and analyzed (PDB applied), shared by
- * all integration tests in the JVM. Starting it costs ~20-40 s, so it is created once.
+ * all integration tests in the JVM. Starting it costs ~10-20 s, so it is created once.
+ * {@link #read()} is for tests that only read; {@link #writable()} is a separate copy of the
+ * program for tests that edit it.
  */
 final class GhidraFixture {
+
+	/** A program plus the tool registry serving it. */
+	static final class Session {
+		final Program program;
+		final GhidraContext context;
+		final ToolRegistry registry;
+		final MutablePolicy policy = new MutablePolicy();
+
+		Session(GhidraProject project, Program program) {
+			this.program = program;
+			this.context = new GhidraContext(new FixedGhidraEnv(project.getProject(), List.of(program)));
+			context.policy(policy);
+			this.registry = BangerMcp.tools(context);
+		}
+
+		/** Calls a tool; fails the test on an error result. */
+		String call(String tool, Map<String, Object> args) {
+			ToolResult r = callRaw(tool, args);
+			if (r.isError()) {
+				throw new AssertionError(tool + " failed: " + r.text());
+			}
+			return r.text();
+		}
+
+		ToolResult callRaw(String tool, Map<String, Object> args) {
+			ToolDef def = registry.find(tool);
+			if (def == null) {
+				throw new AssertionError("No tool " + tool);
+			}
+			return registry.invoke(def, args);
+		}
+
+		JsonElement json(String tool, Map<String, Object> args) {
+			return JsonParser.parseString(call(tool, args));
+		}
+	}
+
+	/** Policy the tests can flip; defaults match a fresh install. */
+	static final class MutablePolicy implements ToolPolicy {
+		volatile boolean writes = true;
+		volatile boolean destructive = false;
+
+		@Override
+		public boolean allowWrites() {
+			return writes;
+		}
+
+		@Override
+		public boolean allowDestructive() {
+			return destructive;
+		}
+	}
 
 	private static GhidraFixture instance;
 	private static Throwable failure;
 
-	final GhidraProject project;
-	final Program program;
-	final GhidraContext context;
-	final ToolRegistry registry;
+	private final GhidraProject project;
+	private final Session read;
+	private Session writable;
 
 	static boolean fixtureAvailable() {
 		return fixtureExe().isFile() && new File(fixtureExe().getParentFile(), "fixture.pdb").isFile();
@@ -63,7 +118,6 @@ final class GhidraFixture {
 		return instance;
 	}
 
-	@SuppressWarnings("removal") // importProgram(File): ProgramLoader is the replacement, more ceremony for a test
 	private GhidraFixture() throws Exception {
 		Path work = Files.createDirectories(Path.of("build", "it-ghidra"));
 		// Keep Ghidra's user settings out of the developer's real profile.
@@ -74,12 +128,27 @@ final class GhidraFixture {
 			Application.initializeApplication(
 				new GhidraApplicationLayout(new File(System.getProperty("ghidra.install.dir"))), config);
 		}
-
 		Path projectDir = Files.createDirectories(work.resolve("projects"));
 		project = GhidraProject.createProject(projectDir.toAbsolutePath().toString(),
 			"it_" + ProcessHandle.current().pid(), true);
 		// Analyzers that run scripts need the OSGi bundle host, as in analyzeHeadless.
 		GhidraScriptUtil.acquireBundleHostReference();
+		read = new Session(project, importAnalyzed("fixture.exe"));
+	}
+
+	Session read() {
+		return read;
+	}
+
+	synchronized Session writable() throws Exception {
+		if (writable == null) {
+			writable = new Session(project, importAnalyzed("fixture_rw.exe"));
+		}
+		return writable;
+	}
+
+	@SuppressWarnings("removal") // importProgram(File): ProgramLoader is the replacement, more ceremony for a test
+	private Program importAnalyzed(String name) throws Exception {
 		Program p = project.importProgram(fixtureExe());
 		int tx = p.startTransaction("Analysis");
 		try {
@@ -92,30 +161,26 @@ final class GhidraFixture {
 		finally {
 			p.endTransaction(tx, true);
 		}
-		project.saveAs(p, "/", "fixture.exe", true);
-		program = p;
-		context = new GhidraContext(new FixedGhidraEnv(project.getProject(), List.of(p)));
-		registry = BangerMcp.tools(context);
+		project.saveAs(p, "/", name, true);
+		// GhidraProject keeps a transaction open on programs it manages, which would swallow
+		// every MCP transaction (no undo steps, no rollback, no save). Release it and reopen
+		// the saved file the way the server opens project files.
+		DomainFile df = p.getDomainFile();
+		project.close(p);
+		return (Program) df.getDomainObject(this, false, false, TaskMonitor.DUMMY);
 	}
 
-	/** Calls a tool; fails the test on an error result. */
+	// Shortcuts to the read-only session, used by ReadToolsIT and ToolDumpIT.
+
 	String call(String tool, Map<String, Object> args) {
-		ToolResult r = callRaw(tool, args);
-		if (r.isError()) {
-			throw new AssertionError(tool + " failed: " + r.text());
-		}
-		return r.text();
+		return read.call(tool, args);
 	}
 
 	ToolResult callRaw(String tool, Map<String, Object> args) {
-		ToolDef def = registry.find(tool);
-		if (def == null) {
-			throw new AssertionError("No tool " + tool);
-		}
-		return registry.invoke(def, args);
+		return read.callRaw(tool, args);
 	}
 
 	JsonElement json(String tool, Map<String, Object> args) {
-		return JsonParser.parseString(call(tool, args));
+		return read.json(tool, args);
 	}
 }

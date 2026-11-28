@@ -4,11 +4,14 @@ import banger.mcp.ghidra.GhidraContext;
 import banger.mcp.ghidra.GhidraEnv;
 import banger.mcp.server.McpServerHost;
 import banger.mcp.server.ServerInfo;
+import banger.mcp.server.ToolPolicy;
 import banger.mcp.server.ToolRegistry;
+import banger.mcp.tools.ContextTools;
 import banger.mcp.tools.CoreTools;
 import banger.mcp.tools.DataTools;
 import banger.mcp.tools.FunctionTools;
 import banger.mcp.tools.SymbolTools;
+import banger.mcp.tools.WriteTools;
 
 /** Assembles the server: every tool group, wired to a {@link GhidraEnv}. */
 public final class BangerMcp {
@@ -19,10 +22,15 @@ public final class BangerMcp {
 		Ghidra reverse engineering server (BangerGhidraMCP), focused on binaries that have \
 		symbols (PDB/DWARF) and on version tracking between builds.
 		Workflow: list_programs -> symbol_coverage (how much to trust names) -> search_symbols / \
-		list_functions -> get_function / decompile / xrefs.
+		list_functions -> get_function / decompile / xrefs. current_location tells you what \
+		the user is looking at.
 		Every tool that takes 'target' accepts a symbol name (plain, ns::qualified, or mangled) \
 		or an address like 0x140001000. 'program' is a project path from list_programs and \
-		defaults to the active program. Lists are paged: pass next_cursor back as 'cursor'.""";
+		defaults to the active program. Lists are paged: pass next_cursor back as 'cursor'.
+		Edits (rename, set_comment, set_signature, set_variable, set_data_type, define_types) \
+		are each one undo step labelled 'MCP: ...'; use batch_annotate for many related edits \
+		and undo to revert your own last edit. Programs not open in a Ghidra window need \
+		save_program to keep changes.""";
 
 	private BangerMcp() {
 	}
@@ -62,18 +70,26 @@ public final class BangerMcp {
 	}
 
 	public static ToolRegistry tools(GhidraContext ctx) {
-		ToolRegistry registry = new ToolRegistry();
+		ToolRegistry registry = new ToolRegistry().policy(ctx.policy());
 		CoreTools.register(registry, ctx);
+		ContextTools.register(registry, ctx);
 		SymbolTools.register(registry, ctx);
 		FunctionTools.register(registry, ctx);
 		DataTools.register(registry, ctx);
+		WriteTools.register(registry, ctx);
 		return registry;
 	}
 
-	public static Server createServer(GhidraEnv env, int port) {
+	/**
+	 * @param policy      which tools may run; consulted on every call, so it may change live
+	 * @param bearerToken required bearer token, or null
+	 */
+	public static Server createServer(GhidraEnv env, int port, ToolPolicy policy, String bearerToken) {
 		GhidraContext ctx = new GhidraContext(env);
+		ctx.policy(policy);
 		McpServerHost host = new McpServerHost(tools(ctx),
-			new ServerInfo(ServerInfo.NAME, ServerInfo.extensionVersion(), INSTRUCTIONS), port);
+			new ServerInfo(ServerInfo.NAME, ServerInfo.extensionVersion(), INSTRUCTIONS), port)
+					.bearerToken(bearerToken);
 		return new Server(host, ctx);
 	}
 }

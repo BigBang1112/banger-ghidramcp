@@ -35,6 +35,16 @@ public final class ToolRegistry {
 	static final int MAX_RESULT_CHARS = 200_000;
 
 	private final AtomicLong calls = new AtomicLong();
+	private volatile ToolPolicy policy = ToolPolicy.DEFAULT;
+
+	public ToolRegistry policy(ToolPolicy p) {
+		this.policy = p == null ? ToolPolicy.DEFAULT : p;
+		return this;
+	}
+
+	public ToolPolicy policy() {
+		return policy;
+	}
 
 	/** Number of tool calls served so far. */
 	public long callCount() {
@@ -45,6 +55,7 @@ public final class ToolRegistry {
 	public ToolResult invoke(ToolDef tool, Map<String, Object> arguments) {
 		calls.incrementAndGet();
 		try {
+			policy.check(tool);
 			ToolResult result = tool.handler().call(new ToolArgs(arguments));
 			if (result == null) {
 				return ToolResult.text("");

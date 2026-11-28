@@ -101,6 +101,29 @@ class McpServerHostTest {
 	}
 
 	@Test
+	void bearerTokenIsEnforced() throws Exception {
+		McpServerHost secured = new McpServerHost(new ToolRegistry(), new ServerInfo("t", "1", "t"), 0)
+				.bearerToken("s3cret");
+		secured.start();
+		try {
+			String url = "http://" + McpServerHost.LOOPBACK + ":" + secured.port() + McpServerHost.ENDPOINT;
+			HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(url))
+					.header("Content-Type", "application/json")
+					.header("Accept", "application/json, text/event-stream")
+					.POST(HttpRequest.BodyPublishers.ofString("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}"));
+			HttpClient http = HttpClient.newHttpClient();
+			assertEquals(401, http.send(b.build(), HttpResponse.BodyHandlers.ofString()).statusCode());
+			assertEquals(401, http.send(b.copy().header("Authorization", "Bearer wrong").build(),
+				HttpResponse.BodyHandlers.ofString()).statusCode());
+			assertEquals(200, http.send(b.copy().header("Authorization", "Bearer s3cret").build(),
+				HttpResponse.BodyHandlers.ofString()).statusCode());
+		}
+		finally {
+			secured.stop();
+		}
+	}
+
+	@Test
 	void foreignHostHeaderIsRejected() throws Exception {
 		// java.net.http does not allow overriding Host, so speak raw HTTP/1.1.
 		String body = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}";

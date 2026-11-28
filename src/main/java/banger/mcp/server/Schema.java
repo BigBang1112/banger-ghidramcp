@@ -35,6 +35,20 @@ public final class Schema {
 		return prop(name, "boolean", description);
 	}
 
+	/** An array whose items follow {@code itemSchema}. */
+	public Schema array(String name, String description, Map<String, Object> itemSchema) {
+		prop(name, "array", description);
+		@SuppressWarnings("unchecked")
+		Map<String, Object> p = (Map<String, Object>) properties.get(name);
+		p.put("items", itemSchema);
+		return this;
+	}
+
+	/** An object with arbitrary properties. */
+	public Schema anyObject(String name, String description) {
+		return prop(name, "object", description);
+	}
+
 	/** A string restricted to {@code values}. */
 	public Schema choice(String name, String description, String... values) {
 		prop(name, "string", description);

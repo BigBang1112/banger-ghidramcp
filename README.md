@@ -6,7 +6,7 @@ An MCP server that runs **inside Ghidra**, so AI assistants such as Claude Code 
 - Speaks both MCP protocol generations (2025-11-25 and earlier, and the stateless 2026-07-28 revision) on one URL.
 - Listens on `127.0.0.1` only and rejects browser origins and foreign `Host` headers.
 
-> Status: early development (milestone M1, read-only tools). See [PLAN.md](PLAN.md) for the roadmap.
+> Status: early development (milestone M2: read tools, edits, UI context). See [PLAN.md](PLAN.md) for the roadmap.
 
 ## Requirements
 
@@ -36,9 +36,15 @@ For other clients, **Tools → BangerMCP → Copy MCP Client JSON** copies an en
 
 ## Configuration
 
-| Setting | How |
-|---|---|
-| Port (default `8790`) | Set the `BANGER_MCP_PORT` environment variable, or the `BangerMCP.port` Ghidra preference, then use **Tools → BangerMCP → Restart Server** |
+Settings live under **Edit → Tool Options → BangerMCP**. They're stored application-wide, so every tool and session shares them.
+
+| Setting | Default | Notes |
+|---|---|---|
+| Port | `8790` | The `BANGER_MCP_PORT` environment variable overrides it. Changing it restarts the server. |
+| Start Automatically | on | Off means you start the server from the BangerMCP window. |
+| Allow Write Operations | on | Rename, comments, signatures, types. Takes effect on the next call. |
+| Allow Destructive Operations | off | Operations that overwrite information, such as `set_data_type` with `force`. |
+| Require Bearer Token | off | Clients must send `Authorization: Bearer <token>`. A token is generated, and the copy-command buttons include it. |
 
 ## Headless
 
@@ -47,7 +53,13 @@ analyzeHeadless <projectDir> <projectName> -process <program> -noanalysis -readO
     -postScript BangerMcpServe.java port=8790
 ```
 
-The script serves until you press Ctrl+C. Add `seconds=N` to stop after N seconds.
+The script serves until you press Ctrl+C. Optional arguments:
+- `seconds=N` stops after N seconds.
+- `writes=false` turns off edits.
+- `destructive=true` allows destructive operations.
+- `token=<secret>` requires a bearer token.
+
+Without `-readOnly`, edits are kept only if you call `save_program`.
 
 ## Tools
 
@@ -72,6 +84,19 @@ Every tool that takes `target` accepts a symbol name (`main`, `ns::Class::method
 | | `source_lines` | Address ↔ `file:line` both ways, from DWARF/PDB line tables |
 | Data | `search_types` / `get_type` | Data types as C-like definitions with field offsets |
 | | `search_strings` | Defined strings with the functions that reference them |
+| Context | `current_location` | What the user is looking at: address, function, decompiler token, selection |
+| | `goto` | Moves the user's listing and decompiler view to a target |
+| Edits | `rename` | Functions, labels, globals, namespaces and classes; `ns::name` moves into a namespace |
+| | `set_comment` | Plate, EOL, pre, post or repeatable comments |
+| | `set_signature` | Applies a C prototype: parameter names, types, return type, calling convention |
+| | `set_variable` | Renames or retypes a decompiler local or parameter (`uVar1` → `checksum`) |
+| | `set_data_type` | Applies a type at an address (`force` clears conflicts; destructive) |
+| | `define_types` | Adds structs, unions, enums and typedefs from C declarations |
+| | `batch_annotate` | Several edits as one all-or-nothing undo step |
+| | `undo` | Undoes the last edit, but only if MCP made it |
+| | `save_program` | Saves a program, needed when it isn't open in a Ghidra window |
+
+Every edit runs in its own transaction labelled `MCP: …`, so it shows up as one step in Ghidra's undo history.
 
 The **Window → BangerMCP** panel (also under **Tools → BangerMCP → Status...**) shows the endpoint, tool and call counts, and has buttons to copy client configuration or restart the server.
 

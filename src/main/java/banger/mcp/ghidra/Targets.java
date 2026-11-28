@@ -75,21 +75,22 @@ public final class Targets {
 	 * exactly a function entry. Unlike {@link #resolveFunction}, an address or label inside a
 	 * function does not become that function.
 	 */
-	public record Located(Address address, Function function) {
+	public record Located(Address address, Function function, Symbol symbol) {
 	}
 
+	/** @return the location; {@code symbol} is set when the target was a name */
 	public static Located locate(Program program, String target) {
 		List<Symbol> symbols = findSymbols(program, target);
 		if (!symbols.isEmpty()) {
 			Symbol s = pickOne(target, symbols);
 			Function f = s.getObject() instanceof Function fn ? fn : null;
-			return new Located(s.getAddress(), f);
+			return new Located(s.getAddress(), f, s);
 		}
 		Address a = parseAddress(program, target);
 		if (a == null) {
 			throw notFound(program, target);
 		}
-		return new Located(a, program.getFunctionManager().getFunctionAt(a));
+		return new Located(a, program.getFunctionManager().getFunctionAt(a), null);
 	}
 
 	/** The function a target names, starts at, or contains. */
@@ -151,7 +152,16 @@ public final class Targets {
 	}
 
 	/** One symbol, or an error listing the candidates when they are at different addresses. */
-	private static Symbol pickOne(String target, List<Symbol> symbols) {
+	private static Symbol pickOne(String target, List<Symbol> all) {
+		// A name can be both a function and a namespace (e.g. a function that owns a lambda
+		// class). Prefer functions, then anything with a memory address.
+		List<Symbol> symbols = all.stream().filter(s -> s.getSymbolType() == SymbolType.FUNCTION).toList();
+		if (symbols.isEmpty()) {
+			symbols = all.stream().filter(s -> s.getAddress().isMemoryAddress() || s.getAddress().isExternalAddress()).toList();
+		}
+		if (symbols.isEmpty()) {
+			symbols = all;
+		}
 		Symbol first = symbols.get(0);
 		boolean sameAddress = symbols.stream().allMatch(s -> s.getAddress().equals(first.getAddress()));
 		if (sameAddress) {

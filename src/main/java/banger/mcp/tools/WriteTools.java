@@ -1,0 +1,457 @@
+package banger.mcp.tools;
+
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+
+import banger.mcp.ghidra.Fmt;
+import banger.mcp.ghidra.GhidraContext;
+import banger.mcp.ghidra.Targets;
+import banger.mcp.ghidra.Types;
+import banger.mcp.ghidra.Writes;
+import banger.mcp.server.Schema;
+import banger.mcp.server.ToolArgs;
+import banger.mcp.server.ToolDef;
+import banger.mcp.server.ToolException;
+import banger.mcp.server.ToolRegistry;
+import banger.mcp.server.ToolResult;
+import ghidra.app.cmd.function.ApplyFunctionSignatureCmd;
+import ghidra.app.util.NamespaceUtils;
+import ghidra.app.util.cparser.C.CParser;
+import ghidra.app.util.parser.FunctionSignatureParser;
+import ghidra.program.model.address.Address;
+import ghidra.program.model.data.DataType;
+import ghidra.program.model.data.DataTypeConflictHandler;
+import ghidra.program.model.data.DataUtilities;
+import ghidra.program.model.data.DataUtilities.ClearDataMode;
+import ghidra.program.model.data.FunctionDefinitionDataType;
+import ghidra.program.model.listing.CommentType;
+import ghidra.program.model.listing.Data;
+import ghidra.program.model.listing.Function;
+import ghidra.program.model.listing.Parameter;
+import ghidra.program.model.listing.Program;
+import ghidra.program.model.listing.VariableStorage;
+import ghidra.program.model.pcode.HighFunction;
+import ghidra.program.model.pcode.HighFunctionDBUtil;
+import ghidra.program.model.pcode.HighFunctionDBUtil.ReturnCommitOption;
+import ghidra.program.model.pcode.HighSymbol;
+import ghidra.program.model.pcode.LocalSymbolMap;
+import ghidra.program.model.symbol.Namespace;
+import ghidra.program.model.symbol.SourceType;
+import ghidra.program.model.symbol.Symbol;
+import ghidra.program.model.symbol.SymbolTable;
+import ghidra.util.task.TaskMonitor;
+
+/**
+ * Annotation tools. Every edit runs in its own "MCP: ..." transaction, so it is one undo step
+ * in Ghidra and can be reverted with the undo tool.
+ */
+public final class WriteTools {
+
+	/** Tools allowed inside batch_annotate. */
+	private static final Set<String> BATCHABLE = Set.of("rename", "set_comment", "set_signature",
+		"set_variable", "set_data_type", "define_types");
+
+	private WriteTools() {
+	}
+
+	public static void register(ToolRegistry registry, GhidraContext ctx) {
+		registry.register(new ToolDef("rename", "Rename",
+			"Renames a function, label, global variable, namespace or class. If the address has " +
+				"only a default name (DAT_/LAB_), a label is created. A qualified new name " +
+				"('ns::Class::name') also moves the symbol into that namespace, creating it if " +
+				"needed. For decompiler locals and parameters use set_variable.",
+			Schema.object().program().target("Symbol or address to rename")
+					.string("new_name", "The new name, optionally qualified with '::'.")
+					.required("new_name")
+					.build(),
+			ToolDef.Hints.WRITE, args -> rename(ctx.program(args), args)));
+
+		registry.register(new ToolDef("set_comment", "Set comment",
+			"Sets or clears a comment. Default type: 'plate' at a function entry, else 'eol'. " +
+				"An empty comment removes it.",
+			Schema.object().program().target("Address or symbol to comment")
+					.string("comment", "Comment text; empty to remove.")
+					.choice("type", "Comment type.", "eol", "pre", "post", "plate", "repeatable")
+					.required("comment")
+					.build(),
+			ToolDef.Hints.WRITE, args -> setComment(ctx.program(args), args)));
+
+		registry.register(new ToolDef("set_signature", "Set function signature",
+			"Sets a function's prototype from C, e.g. 'int checksum(Packet *pkt, int len)'. " +
+				"Parameter names and types and the return type are applied; the function name " +
+				"in the text is ignored (use rename). Include a calling convention such as " +
+				"__fastcall to change it.",
+			Schema.object().program().target("Function to change")
+					.string("signature", "C function prototype.")
+					.required("signature")
+					.build(),
+			ToolDef.Hints.WRITE, args -> setSignature(ctx.program(args), args)));
+
+		registry.register(new ToolDef("set_variable", "Rename or retype a variable",
+			"Renames and/or retypes a local variable or parameter as shown in the decompiler " +
+				"output (e.g. 'uVar1', 'param_2', 'local_18'). Use names exactly as decompile prints them.",
+			Schema.object().program().target("Function containing the variable")
+					.string("variable", "Current variable name from the decompiler output.")
+					.string("new_name", "New name (optional if only changing the type).")
+					.string("type", "New data type, e.g. 'uint', 'Packet *', 'char[16]' (optional).")
+					.required("variable")
+					.build(),
+			ToolDef.Hints.WRITE, args -> setVariable(ctx, ctx.program(args), args)));
+
+		registry.register(new ToolDef("set_data_type", "Set data type",
+			"Applies a data type at an address (e.g. make a global a 'Packet' or 'char[32]'). " +
+				"Replaces a data item that starts there; fails if it would overlap other defined " +
+				"data unless force=true (destructive: clears the conflicting items).",
+			Schema.object().program().target("Address or data symbol")
+					.string("type", "Data type expression, e.g. 'uint', 'Packet', 'char *', 'byte[16]'.")
+					.bool("force", "Clear any conflicting data. Destructive; disabled unless allowed in settings.")
+					.required("type")
+					.build(),
+			ToolDef.Hints.WRITE, args -> setDataType(ctx, ctx.program(args), args)));
+
+		registry.register(new ToolDef("define_types", "Define data types from C",
+			"Adds structures, unions, enums and typedefs to the program from C declarations, e.g. " +
+				"'struct Header { uint magic; ushort version; };'. Types already in the program " +
+				"can be referenced. Returns the created type paths.",
+			Schema.object().program()
+					.string("c_code", "One or more C type declarations.")
+					.required("c_code")
+					.build(),
+			ToolDef.Hints.WRITE, args -> defineTypes(ctx.program(args), args.requireString("c_code"))));
+
+		registry.register(new ToolDef("batch_annotate", "Batch annotate",
+			"Applies several edits as ONE undo step, all-or-nothing: if any edit fails, none are " +
+				"kept. Each operation is {\"tool\": <rename|set_comment|set_signature|set_variable|" +
+				"set_data_type|define_types>, \"args\": {...}}. All operations apply to 'program'.",
+			Schema.object().program()
+					.array("operations", "The edits, in order.", Schema.object()
+							.string("tool", "Tool name.")
+							.anyObject("args", "Arguments for that tool (without 'program').")
+							.required("tool", "args")
+							.build())
+					.string("description", "Optional label for the undo step.")
+					.required("operations")
+					.build(),
+			ToolDef.Hints.WRITE, args -> batch(registry, ctx, args)));
+
+		registry.register(new ToolDef("undo", "Undo last MCP edit",
+			"Undoes the most recent change to the program, but only if it was made through MCP " +
+				"(its undo label starts with 'MCP:'). Changes the user made in Ghidra are never undone.",
+			Schema.object().program().build(),
+			ToolDef.Hints.WRITE, args -> undo(ctx.program(args))));
+
+		registry.register(new ToolDef("save_program", "Save program",
+			"Saves the program to the project. Needed for programs that are not open in a Ghidra " +
+				"window, whose changes are otherwise lost when the server stops. Note: this also " +
+				"saves any unsaved changes the user made in Ghidra.",
+			Schema.object().program()
+					.string("description", "Optional save comment.")
+					.build(),
+			ToolDef.Hints.WRITE, args -> save(ctx.program(args), args)));
+	}
+
+	// -------------------------------------------------------------------------------------------
+
+	private static ToolResult rename(Program p, ToolArgs args) {
+		String target = args.requireString("target");
+		String newName = args.requireString("new_name").trim();
+		Targets.Located loc = Targets.locate(p, target);
+		SymbolTable st = p.getSymbolTable();
+		Symbol sym = loc.function() != null ? loc.function().getSymbol()
+				: loc.symbol() != null ? loc.symbol() : st.getPrimarySymbol(loc.address());
+		String oldName = sym == null ? null : sym.getName(true);
+
+		Symbol result = Writes.run(p, "rename " + (oldName != null ? oldName : Fmt.addr(loc.address())) +
+			" to " + newName, () -> {
+				Namespace ns = sym != null ? sym.getParentNamespace() : p.getGlobalNamespace();
+				String simple = newName;
+				int sep = newName.lastIndexOf("::");
+				if (sep > 0) {
+					ns = NamespaceUtils.createNamespaceHierarchy(newName.substring(0, sep), null, p,
+						SourceType.USER_DEFINED);
+					simple = newName.substring(sep + 2);
+				}
+				if (sym == null || sym.isDynamic()) {
+					Symbol label = st.createLabel(loc.address(), simple, ns, SourceType.USER_DEFINED);
+					label.setPrimary();
+					return label;
+				}
+				sym.setNameAndNamespace(simple, ns, SourceType.USER_DEFINED);
+				return sym;
+			});
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("old_name", oldName);
+		out.put("new_name", result.getName(true));
+		out.put("type", result.getSymbolType().toString());
+		out.put("address", Fmt.addr(result.getAddress()));
+		return ToolResult.json(out);
+	}
+
+	private static ToolResult setComment(Program p, ToolArgs args) {
+		Targets.Located loc = Targets.locate(p, args.requireString("target"));
+		String text = args.string("comment", "");
+		String typeName = args.string("type", null);
+		CommentType type;
+		if (typeName == null) {
+			boolean atEntry = loc.function() != null && loc.function().getEntryPoint().equals(loc.address());
+			type = atEntry ? CommentType.PLATE : CommentType.EOL;
+		}
+		else {
+			type = switch (typeName.toLowerCase(Locale.ROOT)) {
+				case "eol" -> CommentType.EOL;
+				case "pre" -> CommentType.PRE;
+				case "post" -> CommentType.POST;
+				case "plate" -> CommentType.PLATE;
+				case "repeatable" -> CommentType.REPEATABLE;
+				default -> throw new ToolException("Unknown comment type '" + typeName + "'.");
+			};
+		}
+		Address a = loc.address();
+		if (!a.isMemoryAddress()) {
+			throw new ToolException("Comments need a memory address; '" + args.string("target", "") + "' has none.");
+		}
+		String value = text.isEmpty() ? null : text;
+		Writes.run(p, (value == null ? "clear " : "set ") + type.name().toLowerCase(Locale.ROOT) +
+			" comment at " + Fmt.addr(a), () -> {
+				p.getListing().setComment(a, type, value);
+				return null;
+			});
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("address", Fmt.addr(a));
+		out.put("type", type.name().toLowerCase(Locale.ROOT));
+		out.put("comment", value);
+		return ToolResult.json(out);
+	}
+
+	private static ToolResult setSignature(Program p, ToolArgs args) {
+		Function f = Targets.resolveFunction(p, args.requireString("target"));
+		String text = args.requireString("signature");
+		FunctionDefinitionDataType def;
+		try {
+			def = new FunctionSignatureParser(p.getDataTypeManager(), null).parse(f.getSignature(), text);
+		}
+		catch (Exception e) {
+			throw new ToolException("Cannot parse signature '" + text + "': " + e.getMessage());
+		}
+		String cc = def.getCallingConventionName();
+		boolean keepConvention = cc == null || cc.equals("unknown") || cc.equals("default");
+		Writes.run(p, "set signature of " + Fmt.qualified(f), () -> {
+			ApplyFunctionSignatureCmd cmd = new ApplyFunctionSignatureCmd(f.getEntryPoint(), def,
+				SourceType.USER_DEFINED, keepConvention, false, DataTypeConflictHandler.DEFAULT_HANDLER,
+				ghidra.app.cmd.function.FunctionRenameOption.NO_CHANGE);
+			if (!cmd.applyTo(p, TaskMonitor.DUMMY)) {
+				throw new ToolException("Could not apply signature: " + cmd.getStatusMsg());
+			}
+			return null;
+		});
+		Map<String, Object> out = Fmt.funcRef(f);
+		out.put("signature", f.getPrototypeString(false, false));
+		out.put("calling_convention", f.getCallingConventionName());
+		return ToolResult.json(out);
+	}
+
+	private static ToolResult setVariable(GhidraContext ctx, Program p, ToolArgs args) {
+		Function f = Targets.resolveFunction(p, args.requireString("target"));
+		String varName = args.requireString("variable");
+		String newName = args.string("new_name", null);
+		String typeText = args.string("type", null);
+		if ((newName == null || newName.isBlank()) && (typeText == null || typeText.isBlank())) {
+			throw new ToolException("Pass new_name, type, or both.");
+		}
+		HighFunction hf = ctx.decompilers().highFunction(f, 60);
+		LocalSymbolMap map = hf.getLocalSymbolMap();
+		HighSymbol hs = null;
+		List<String> available = new ArrayList<>();
+		for (Iterator<HighSymbol> it = map.getSymbols(); it.hasNext();) {
+			HighSymbol s = it.next();
+			available.add(s.getName());
+			if (s.getName().equals(varName)) {
+				hs = s;
+			}
+		}
+		if (hs == null) {
+			throw new ToolException("No variable '" + varName + "' in " + Fmt.qualified(f) +
+				". Variables: " + String.join(", ", available));
+		}
+		DataType dt = typeText == null || typeText.isBlank() ? null : Types.parse(p, typeText);
+		HighSymbol target = hs;
+		String finalName = newName == null || newName.isBlank() ? null : newName.trim();
+		Writes.run(p, "update variable " + varName + " in " + Fmt.qualified(f), () -> {
+			if (needsFullCommit(target, hf)) {
+				// Same as Ghidra's decompiler rename: commit all parameters first so the
+				// signature stays consistent.
+				HighFunctionDBUtil.commitParamsToDatabase(hf, false, ReturnCommitOption.NO_COMMIT,
+					f.getSignatureSource());
+			}
+			HighFunctionDBUtil.updateDBVariable(target, finalName, dt, SourceType.USER_DEFINED);
+			return null;
+		});
+		Map<String, Object> out = Fmt.funcRef(f);
+		out.put("variable", varName);
+		out.put("new_name", finalName != null ? finalName : varName);
+		if (dt != null) {
+			out.put("type", dt.getDisplayName());
+		}
+		out.put("parameter", hs.isParameter());
+		return ToolResult.json(out);
+	}
+
+	/** Port of Ghidra's AbstractDecompilerAction.checkFullCommit (protected there). */
+	private static boolean needsFullCommit(HighSymbol hs, HighFunction hf) {
+		if (hs != null && !hs.isParameter()) {
+			return false;
+		}
+		Function function = hf.getFunction();
+		Parameter[] params = function.getParameters();
+		LocalSymbolMap map = hf.getLocalSymbolMap();
+		int n = map.getNumParams();
+		if (n != params.length) {
+			return true;
+		}
+		for (int i = 0; i < n; i++) {
+			HighSymbol param = map.getParamSymbol(i);
+			if (param.getCategoryIndex() != i) {
+				return true;
+			}
+			VariableStorage storage = param.getStorage();
+			if (0 != storage.compareTo(params[i].getVariableStorage())) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static ToolResult setDataType(GhidraContext ctx, Program p, ToolArgs args) {
+		Address a = Targets.resolveAddress(p, args.requireString("target"));
+		DataType dt = Types.parse(p, args.requireString("type"));
+		boolean force = args.bool("force", false);
+		if (force) {
+			ctx.policy().requireDestructive("set_data_type with force=true");
+		}
+		ClearDataMode mode = force ? ClearDataMode.CLEAR_ALL_CONFLICT_DATA : ClearDataMode.CLEAR_SINGLE_DATA;
+		Data d = Writes.run(p, "set data type " + dt.getDisplayName() + " at " + Fmt.addr(a),
+			() -> DataUtilities.createData(p, a, dt, -1, mode));
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("address", Fmt.addr(d.getAddress()));
+		out.put("type", d.getDataType().getDisplayName());
+		out.put("length", d.getLength());
+		return ToolResult.json(out);
+	}
+
+	private static ToolResult defineTypes(Program p, String code) {
+		Set<String> created = new LinkedHashSet<>();
+		Writes.run(p, "define types", () -> {
+			CParser parser = new CParser(p.getDataTypeManager(), true, null);
+			try {
+				parser.parse(code);
+			}
+			catch (Exception | Error e) {
+				// The generated parser reports syntax errors as TokenMgrError too.
+				throw new ToolException("C parse error: " + e.getMessage());
+			}
+			for (Map<String, DataType> m : List.of(parser.getComposites(), parser.getEnums(), parser.getTypes())) {
+				for (DataType dt : m.values()) {
+					DataType resolved = p.getDataTypeManager().getDataType(dt.getDataTypePath());
+					created.add((resolved != null ? resolved : dt).getPathName());
+				}
+			}
+			return null;
+		});
+		if (created.isEmpty()) {
+			throw new ToolException("No type declarations found in c_code.");
+		}
+		return ToolResult.json(Map.of("types", created));
+	}
+
+	// -------------------------------------------------------------------------------------------
+
+	@SuppressWarnings("unchecked")
+	private static ToolResult batch(ToolRegistry registry, GhidraContext ctx, ToolArgs args) {
+		Program p = ctx.program(args);
+		Object raw = args.asMap().get("operations");
+		if (!(raw instanceof List<?> ops) || ops.isEmpty()) {
+			throw new ToolException("'operations' must be a non-empty array.");
+		}
+		List<Map<String, Object>> parsed = new ArrayList<>();
+		for (Object o : ops) {
+			if (!(o instanceof Map<?, ?> m) || !(m.get("tool") instanceof String tool)) {
+				throw new ToolException("Each operation needs a 'tool' name and an 'args' object.");
+			}
+			if (!BATCHABLE.contains(tool)) {
+				throw new ToolException("'" + tool + "' cannot be used in batch_annotate. Allowed: " +
+					String.join(", ", BATCHABLE));
+			}
+			Map<String, Object> opArgs = m.get("args") instanceof Map<?, ?> am
+					? new LinkedHashMap<>((Map<String, Object>) am) : new LinkedHashMap<>();
+			opArgs.put("program", p.getDomainFile().getPathname());
+			Map<String, Object> op = new LinkedHashMap<>();
+			op.put("tool", tool);
+			op.put("args", opArgs);
+			parsed.add(op);
+		}
+		String label = args.string("description", "batch of " + parsed.size() + " edits");
+		List<Object> results = new ArrayList<>();
+		Writes.run(p, label, () -> {
+			int i = 0;
+			for (Map<String, Object> op : parsed) {
+				ToolDef def = registry.find((String) op.get("tool"));
+				registry.policy().check(def);
+				try {
+					ToolResult r = def.handler().call(new ToolArgs((Map<String, Object>) op.get("args")));
+					results.add(com.google.gson.JsonParser.parseString(r.text()));
+				}
+				catch (ToolException e) {
+					throw new ToolException("Operation " + i + " (" + op.get("tool") + ") failed, " +
+						"so no edits were applied: " + e.getMessage());
+				}
+				i++;
+			}
+			return null;
+		});
+		return ToolResult.json(Map.of("applied", parsed.size(), "results", results));
+	}
+
+	private static ToolResult undo(Program p) {
+		if (!p.canUndo()) {
+			throw new ToolException("Nothing to undo in " + p.getName() + ".");
+		}
+		String name = p.getUndoName();
+		if (name == null || !name.startsWith(Writes.TX_PREFIX)) {
+			throw new ToolException("The last change ('" + name + "') was not made through MCP, " +
+				"so it is not undone. Undo it in Ghidra if that is intended.");
+		}
+		try {
+			p.undo();
+		}
+		catch (Exception e) {
+			throw new ToolException("Undo failed: " + e.getMessage());
+		}
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("undone", name);
+		out.put("next_undo", p.canUndo() ? p.getUndoName() : null);
+		return ToolResult.json(out);
+	}
+
+	private static ToolResult save(Program p, ToolArgs args) {
+		if (!p.isChanged()) {
+			return ToolResult.json(Map.of("saved", false, "reason", "no unsaved changes"));
+		}
+		if (!p.getDomainFile().canSave()) {
+			throw new ToolException(p.getDomainFile().getPathname() + " cannot be saved " +
+				"(read-only, or not checked out from the shared repository).");
+		}
+		try {
+			p.save(args.string("description", "Saved by BangerMCP"), TaskMonitor.DUMMY);
+		}
+		catch (Exception e) {
+			throw new ToolException("Save failed: " + e.getMessage());
+		}
+		return ToolResult.json(Map.of("saved", true, "path", p.getDomainFile().getPathname()));
+	}
+}
