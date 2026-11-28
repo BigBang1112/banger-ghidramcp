@@ -78,6 +78,13 @@ abstract class VtPipelineChecks {
 		}
 		assertEquals("done", job.get("state").getAsString(), job.toString());
 		System.out.println(prefix() + " pipeline steps: " + job.getAsJsonObject("result").get("steps"));
+		JsonObject bsim = null;
+		for (JsonElement e : job.getAsJsonObject("result").getAsJsonArray("steps")) {
+			if ("bsim_candidates".equals(e.getAsJsonObject().get("step").getAsString())) {
+				bsim = e.getAsJsonObject();
+			}
+		}
+		assertTrue(bsim != null && !bsim.has("error") && bsim.get("matches").getAsInt() > 0, "BSim step: " + bsim);
 
 		Program a = session().context.programs().resolve(v1());
 		Program b = session().context.programs().resolve(v2());
@@ -170,6 +177,8 @@ abstract class VtPipelineChecks {
 		JsonObject best = row.getAsJsonArray("candidates").get(0).getAsJsonObject();
 		assertEquals("fixture::pick_color", best.get("name").getAsString(), row.toString());
 		assertTrue(best.get("reasons").toString().contains("Exact Function Bytes Match"), best.toString());
+		// BSim, run by the pipeline, independently proposes the same pair.
+		assertTrue(best.get("reasons").toString().contains("BSim Function Matching"), best.toString());
 		assertEquals(1, obj("vt_set_status", Map.of("session", sessionName(), "action", "accept",
 			"matches", List.of(best.get("address").getAsString() + "->" + row.get("address").getAsString()))).get("accepted").getAsInt());
 

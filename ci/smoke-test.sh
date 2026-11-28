@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Install smoke test: installs the built extension zip into a throwaway Ghidra settings folder,
-# imports two builds of the DWARF fixture, serves them headlessly with BangerMcpServe.java and
+# imports two builds of the fixture, serves them headlessly with BangerMcpServe.java and
 # drives a symbols-first version tracking run over HTTP with curl.
 #
 # Usage: ci/smoke-test.sh <ghidra-install-dir> <extension-zip> <fixture-v1> <fixture-v2>
+# SMOKE_DEBUG=dwarf (default) or pdb: which debug info the fixtures carry.
 set -euo pipefail
 
 GHIDRA="$1"
@@ -73,7 +74,8 @@ expect() { # description, haystack, needle
 
 expect "ping" "$(call ping '{}')" '\\"server\\":\\"banger-ghidra\\"'
 expect "list_programs" "$(call list_programs '{}')" "$v2name"
-expect "DWARF applied" "$(call program_info "{\"program\":\"$v1name\"}")" '\\"dwarf_loaded\\":true'
+debug="${SMOKE_DEBUG:-dwarf}"
+expect "$debug applied" "$(call program_info "{\"program\":\"$v1name\"}")" "${debug}_loaded\\\\\":true"
 expect "custom correlators discovered" "$(call vt_list_correlators '{}')" 'BangerMCP: Exact Mangled Name Match'
 expect "pipeline" "$(call vt_run_pipeline "{\"source\":\"$v1name\",\"destination\":\"$v2name\",\"name\":\"smoke\",\"wait_seconds\":60}")" '\\"state\\":\\"done\\"'
 report="$(call vt_diff_report '{"session":"smoke","wait_seconds":60}')"

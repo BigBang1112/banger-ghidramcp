@@ -5,7 +5,7 @@ A Ghidra extension that installs in one step and runs an **MCP server inside Ghi
 1. **Symbolized builds**: programs with PDB, DWARF or exported symbols. The tools look things up by symbol name first and treat addresses as the fallback.
 2. **High-quality version tracking (VT)**: matching and diffing two builds of the same software, using symbols as the strongest evidence.
 
-Status: **M5 done** (2026-11-28), except the release itself, because nothing is committed yet by choice. 47 tools. Quality report, unmatched-function suggestions with manual matches, DWARF fixtures and tests, an install smoke test, and CI workflows. Some tools were merged to save model context. MCP resources are deferred.
+Status: **M6 done** (2026-11-28); all milestones are complete except a published release, because nothing is committed yet by choice. M6 added 12.1.x support, BSim proposals and a Windows CI job. 47 tools. Quality report, unmatched-function suggestions with manual matches, DWARF fixtures and tests, an install smoke test, and CI workflows. Some tools were merged to save model context. MCP resources are deferred.
 
 ---
 
@@ -19,7 +19,7 @@ Status: **M5 done** (2026-11-28), except the release itself, because nothing is 
 | MCP Java SDK | **2.2.0** (`io.modelcontextprotocol.sdk:mcp`, released 2026-11-16) | Has the legacy server plus the new stateless `io.modelcontextprotocol.modern` server for spec **2026-07-28** |
 | HTTP container | Embedded Jetty 12 (Jakarta Servlet 6) | Bundled in the extension and shaded (relocated) |
 
-**Version policy:** Ghidra only loads an extension cleanly when the extension's `version` matches the running Ghidra version exactly. CI therefore builds **one zip per supported Ghidra release**. v1 supports 12.2 only. Later releases add the newest patch of the previous minor version (12.1.x, which runs on JDK 21) if that is cheap to do.
+**Version policy:** Ghidra only loads an extension cleanly when the extension's `version` matches the running Ghidra version exactly. CI therefore builds **one zip per supported Ghidra release**. v1 supported 12.2 only. Since M6 the matrix also builds the newest 12.1 patch (12.1.4, JDK 21). The same sources compile and pass all tests against 12.1.3 unchanged.
 
 ---
 
@@ -303,7 +303,12 @@ BangerGhidraMCP/
 | **M3: VT foundation** ✅ | Session tools, built-in correlators as jobs, `vt_matches`, `vt_match_detail`, accept/reject, markup apply | Done: an 8-step v1→v2 workflow test (annotate, correlate, review, accept, transfer markup, undo, save, reopen) passes, and the VT flow was verified over HTTP in headless Ghidra 12.2. Learned: Ghidra's markup apply ignores its action argument and reads only options, so the action is converted into options; session and destination share one undo history (undo names get an `<object>: ` prefix). |
 | **M4: Symbols-first VT** ✅ | Custom correlators, normalizer, pipeline, conflict resolver, change classifier, `vt_diff_report` | Done on the MSVC+PDB fixture pair: **100% precision, 100% recall** (74/74 function pairs, 0 wrong), measured against ground truth computed independently from the PDB names plus the known rename. The diff report finds exactly the 3 changed functions, the 1 added function and the 1 rename, with no false "changed". Verified in headless Ghidra 12.2 with the built zip (custom correlators discovered from the shaded jar). Caveat: one small fixture; DWARF and larger real-world pairs are M5/M6. |
 | **M5: Quality and polish** ✅ (no release) | `vt_quality_report`, `vt_unmatched` suggestions, headless script, MCP resources, README with GIF | Done: quality report (blind replay of bytes/instructions/mnemonics/data against name truth, by size, plus a session audit), `vt_unmatched` with call-graph, proposal and name evidence, manual matches, the headless `shutdown` tool, ELF+DWARF fixtures (built with zig locally, g++ in CI), the DWARF pipeline at **100% precision and recall over 470 function pairs**, the install smoke test (passes locally against the built zip), CI and an **immutable-release** workflow, and the weekly Ghidra watcher. The release job runs once all builds finish. It checks the tag against `extVersion`, attaches every asset to a draft, publishes once, and verifies the release attestation. It never leaves a mutable release published. Not done: **CI has never run** (no commits or remote by choice); **no v1.0.0** (needs a tag); MCP resources deferred (tools cover the same data; client support varies); no GIF. |
-| **M6 (stretch)** | Optional BSim-backed suggestions for unmatched functions; MSVC+PDB VT fixtures (Windows CI runner); a 12.1.x build in the matrix | — |
+| **M6 (stretch)** ✅ | Optional BSim-backed suggestions for unmatched functions; MSVC+PDB VT fixtures (Windows CI runner); a 12.1.x build in the matrix | Done:
+- **Ghidra 12.1.x:** the same sources build and pass all 80 tests plus the install smoke test against Ghidra **12.1.3 on JDK 21**. The matrix gained 12.1.4.
+- **BSim:** the pipeline gained a proposals-only `bsim_candidates` step (87 proposals on the MSVC pair, 504 on DWARF, under 7 s). Precision and recall stay at 100%. `vt_unmatched` cites BSim as a reason.
+- **Windows CI:** a job builds the MSVC+PDB fixtures (Visual Studio found with vswhere), runs the MSVC-only integration tests, and smoke-tests a PE+PDB pair. The smoke test passes locally on both PDB and DWARF.
+
+Not verified: none of the CI jobs has run on GitHub yet. |
 
 ---
 
@@ -326,7 +331,7 @@ BangerGhidraMCP/
 ## 11. Decisions (resolved 2026-11-28)
 
 1. **Names:** the zip is `BangerGhidraMCP` and the MCP server name is `banger-ghidra`.
-2. **Version support:** v1 supports Ghidra 12.2 only.
+2. **Version support:** v1 supports Ghidra 12.2 only (extended to 12.1.x in M6).
 3. **Write defaults:** annotation writes are **on** by default. Destructive operations stay off.
 4. **Fixture toolchains:** DWARF fixtures (Clang/GCC on Linux CI) are enough for v1. MSVC/PDB fixtures are deferred to the M6 stretch.
 5. **License:** MIT.

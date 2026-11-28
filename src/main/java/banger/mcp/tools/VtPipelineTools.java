@@ -46,7 +46,7 @@ public final class VtPipelineTools {
 			"Automatic version tracking tuned for builds with symbols. In order: exact mangled " +
 				"names, normalized symbol names (ignoring per-build lambda/namespace hashes), " +
 				"exact bytes, exact instructions, exact mnemonics, exact data, references, " +
-				"implied matches, then conflict resolution. Byte and reference matches are only " +
+				"implied matches, BSim similarity proposals, then conflict resolution. Byte and reference matches are only " +
 				"auto-accepted when the names do not contradict them (or look like a rename). " +
 				"Everything else is left for review. Pass a session, or source and destination " +
 				"to create one. Runs as a job.",
@@ -59,6 +59,7 @@ public final class VtPipelineTools {
 					.string("min_reference_similarity", "Minimum score to accept a reference-based match (default 0.8).")
 					.integer("min_implied_votes", "Accepted matches that must imply a match before it is accepted (default 2).")
 					.bool("auto_accept", "Accept confident matches (default true). False only proposes them.")
+					.bool("bsim", "Add BSim similarity proposals for review (never auto-accepted; default true).")
 					.integer("wait_seconds", "Wait up to this long for the job (0-60, default 45).")
 					.build(),
 			ToolDef.Hints.WRITE, args -> runPipeline(ctx, args)));
@@ -157,7 +158,8 @@ public final class VtPipelineTools {
 			throw new ToolException("min_reference_similarity must be a number.");
 		}
 		SymbolsFirstPipeline.Options opt = new SymbolsFirstPipeline.Options(args.bool("include_data", true),
-			minRef, Math.max(1, args.integer("min_implied_votes", 2)), args.bool("auto_accept", true));
+			minRef, Math.max(1, args.integer("min_implied_votes", 2)), args.bool("auto_accept", true),
+			args.bool("bsim", true));
 		VTSessionDB session = s;
 		Jobs.Job job = ctx.jobs().submit("vt_run_pipeline: " + s.getName(),
 			monitor -> new SymbolsFirstPipeline(session, opt).run(monitor));

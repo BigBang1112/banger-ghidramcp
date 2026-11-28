@@ -10,6 +10,7 @@ import java.util.function.BiPredicate;
 
 import banger.mcp.ghidra.Writes;
 import banger.mcp.server.ToolException;
+import ghidra.feature.vt.api.BSimProgramCorrelatorFactory;
 import ghidra.feature.vt.api.correlator.program.CombinedFunctionAndDataReferenceProgramCorrelatorFactory;
 import ghidra.feature.vt.api.correlator.program.ExactDataMatchProgramCorrelatorFactory;
 import ghidra.feature.vt.api.correlator.program.ExactMatchBytesProgramCorrelatorFactory;
@@ -40,8 +41,8 @@ import ghidra.util.task.TaskMonitor;
 public final class SymbolsFirstPipeline {
 
 	public record Options(boolean includeData, double minReferenceSimilarity, int minImpliedVotes,
-			boolean autoAccept) {
-		public static final Options DEFAULTS = new Options(true, 0.8, 2, true);
+			boolean autoAccept, boolean bsim) {
+		public static final Options DEFAULTS = new Options(true, 0.8, 2, true, true);
 	}
 
 	private final VTSessionDB s;
@@ -93,6 +94,10 @@ public final class SymbolsFirstPipeline {
 
 		// 7: implied matches voted for by accepted function matches.
 		implied(monitor);
+
+		// 8: BSim feature-vector similarity, seeded by the accepted matches. Proposals only:
+		// they show up in vt_unmatched and count as evidence when resolving conflicts.
+		bsim(monitor);
 
 		// 9: ambiguous name candidates: take the one most correlators agree on.
 		resolveConflicts(monitor);
@@ -175,6 +180,33 @@ public final class SymbolsFirstPipeline {
 			return null;
 		});
 		record("implied", "Implied Match (votes >= " + opt.minImpliedVotes() + ")", counts[0], counts[1], t);
+	}
+
+	private void bsim(TaskMonitor monitor) throws CancelledException {
+		if (!opt.bsim()) {
+			return;
+		}
+		monitor.checkCancelled();
+		monitor.setMessage("Step bsim: proposals for what is left");
+		long t = System.currentTimeMillis();
+		int[] counts = new int[1];
+		BSimProgramCorrelatorFactory f = new BSimProgramCorrelatorFactory();
+		try {
+			Writes.run(s, "pipeline bsim", () -> {
+				// Whole programs: BSim needs the accepted functions as seeds for its neighborhoods.
+				VTMatchSet ms = VtOps.correlate(s, f, null, false, monitor);
+				counts[0] = ms.getMatchCount();
+				return null;
+			});
+			record("bsim_candidates", f.getName() + " (proposals only)", counts[0], 0, t);
+		}
+		catch (ToolException e) {
+			if (monitor.isCancelled()) {
+				throw new CancelledException();
+			}
+			record("bsim_candidates", f.getName() + " (proposals only)", 0, 0, t);
+			steps.get(steps.size() - 1).put("error", e.getMessage());
+		}
 	}
 
 	private void resolveConflicts(TaskMonitor monitor) throws CancelledException {

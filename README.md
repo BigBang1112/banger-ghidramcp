@@ -6,16 +6,16 @@ An MCP server that runs **inside Ghidra**, so AI assistants such as Claude Code 
 - Speaks both MCP protocol generations (2025-11-25 and earlier, and the stateless 2026-07-28 revision) on one URL.
 - Listens on `127.0.0.1` only and rejects browser origins and foreign `Host` headers.
 
-> Status: milestones M0–M5 done (read tools, edits, UI context, manual and automatic version tracking, patch-diff and quality reports, CI). Not yet released. See [PLAN.md](PLAN.md) for the roadmap.
+> Status: milestones M0–M6 done (read tools, edits, UI context, manual and automatic version tracking, patch-diff and quality reports, CI). Not yet released. See [PLAN.md](PLAN.md) for the roadmap.
 
 ## Requirements
 
-- Ghidra **12.2**
-- JDK **25**, which Ghidra 12.2 already requires
+- Ghidra **12.2** (JDK 25) or **12.1.x** (JDK 21)
+- The zip built for exactly your Ghidra version. Ghidra only loads extensions built for its own version. To use another patch release, build one yourself; see [Build from source](#build-from-source).
 
 ## Install
 
-1. Download `BangerGhidraMCP-<version>-ghidra_12.2.zip` from Releases.
+1. Download `BangerGhidraMCP-<version>-ghidra_<your Ghidra version>.zip` from Releases.
 2. In Ghidra, open **File → Install Extensions**, click **+**, choose the zip, and restart Ghidra.
 3. Open a program in **CodeBrowser**. When Ghidra says it found new plugins, tick **BangerMCP**.
 4. The status bar shows `BangerMCP: listening on http://127.0.0.1:8790/mcp`.
@@ -131,7 +131,8 @@ The steps `vt_run_pipeline` runs, in order:
 4. Exact data.
 5. References.
 6. Implied matches.
-7. Conflict resolution.
+7. BSim similarity proposals. These are never auto-accepted; they show up as reasons in `vt_unmatched` and count as evidence in conflict resolution.
+8. Conflict resolution.
 
 Byte and reference matches are only accepted when the names don't contradict them, or when the pair clearly looks like a rename. Everything else is left for you to review.
 
@@ -155,12 +156,12 @@ The **Window → BangerMCP** panel (also under **Tools → BangerMCP → Status.
 
 ```
 set GHIDRA_INSTALL_DIR=C:\path\to\ghidra_12.2_PUBLIC
-gradlew buildExtension      # -> dist/BangerGhidraMCP-<version>-ghidra_12.2.zip
+gradlew buildExtension      # -> dist/BangerGhidraMCP-<version>-ghidra_<that version>.zip
 gradlew test
 ```
 
 The integration tests start a real headless Ghidra in the test JVM and analyze two versions of a small C++ program ([fixture.cpp](test-fixtures/symbols/fixture.cpp)); v2 changes, adds and renames functions. There are two flavors, and each test class skips when its flavor isn't built:
-- **MSVC PE + PDB:** `test-fixtures\symbols\build-msvc.bat` (needs Visual Studio). Used by all integration tests.
+- **MSVC PE + PDB:** `test-fixtures\symbols\build-msvc.bat` (needs Visual Studio with C++ tools, found automatically with vswhere). Used by all integration tests.
 - **ELF + DWARF:** `sh test-fixtures/symbols/build-dwarf.sh` (uses g++, clang++ or `zig c++`). Used by the DWARF read tests and the version tracking pipeline tests.
 
 `gradlew test -Pdump` also writes tool output to `build/it-ghidra/tool-dump.txt` and `vt-dump.txt`.
@@ -170,7 +171,8 @@ The integration tests start a real headless Ghidra in the test JVM and analyze t
 ## CI
 
 Two workflows, kept apart so that only tag pushes can write anything:
-- [ci.yml](.github/workflows/ci.yml) runs on every push to `main` and every pull request, with read-only permissions. On Ubuntu it downloads Ghidra 12.2 (checking its SHA-256), builds the DWARF fixtures with g++, runs the tests, runs the install smoke test, and uploads the zip as an artifact.
+- [ci.yml](.github/workflows/ci.yml) runs on every push to `main` and every pull request, with read-only permissions. On Ubuntu, for each Ghidra in the matrix (12.2 on JDK 25 and 12.1.4 on JDK 21), it downloads Ghidra (checking its SHA-256), builds the DWARF fixtures with g++, runs the tests, runs the install smoke test, and uploads the zip as an artifact.
+  A second job, on Windows, builds the MSVC + PDB fixtures, runs the integration tests that need them, and runs the smoke test on that PE + PDB pair.
 - [release.yml](.github/workflows/release.yml) runs only when a `v*` tag is pushed. It runs the whole of `ci.yml` first (as a reusable workflow, in the same run), then publishes the zips that just passed as one immutable release (see below). [ghidra-watch.yml](.github/workflows/ghidra-watch.yml) opens an issue each week when a newer Ghidra is out, because extensions must match the Ghidra version exactly.
 
 ### Releasing (immutable releases)
@@ -195,7 +197,7 @@ To release:
 
 Anyone can check a download with `gh release verify-asset v1.0.0 BangerGhidraMCP-1.0.0-ghidra_12.2.zip`.
 
-Gradle must run on JDK 25. Third-party libraries (MCP SDK, Jetty, Jackson, Reactor) are relocated under `banger.shaded.*`, so they cannot clash with other extensions.
+Gradle must run on the JDK that version of Ghidra needs (25 for 12.2, 21 for 12.1). Third-party libraries (MCP SDK, Jetty, Jackson, Reactor) are relocated under `banger.shaded.*`, so they cannot clash with other extensions.
 
 ## License
 

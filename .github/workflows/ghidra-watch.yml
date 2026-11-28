@@ -27,5 +27,5 @@ jobs:
           fi
           title="Add a build for Ghidra $latest"
           if gh issue list --state open --search "$title in:title" --json number --jq 'length' | grep -q '^0$'; then
-            gh issue create --title "$title" --body "Ghidra $latest was released. Add it to the matrix in .github/workflows/ci.yml (version, date, SHA-256 from the release page), check the JDK it requires, and run the tests."
+            gh issue create --title "$title" --body "Ghidra $latest was released. Add it to the build matrix in .github/workflows/ci.yml (version, date, SHA-256 from the release page; for a newest release also bump the windows job), check the JDK it requires, and run the tests."
           fi
