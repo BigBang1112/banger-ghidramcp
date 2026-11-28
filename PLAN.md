@@ -1,0 +1,323 @@
+# BangerGhidraMCP: Plan
+
+A Ghidra extension that installs in one step and runs an **MCP server inside Ghidra**. It is built for:
+
+1. **Symbolized builds**: programs with PDB, DWARF or exported symbols. The tools look things up by symbol name first and treat addresses as the fallback.
+2. **High-quality version tracking (VT)**: matching and diffing two builds of the same software, using symbols as the strongest evidence.
+
+Status: **M0 done** (2026-11-28). The extension builds against Ghidra 12.2, installs, and serves `ping` and `list_programs` over both MCP protocol generations. Next: M1.
+
+---
+
+## 1. Target platform (checked 2026-11-28)
+
+| Component | Version | Notes |
+|---|---|---|
+| Ghidra | **12.2** (released 2026-10-22) | `application.java.min=25`, `application.gradle.min=9.1` |
+| JDK | **25** | Required by Ghidra 12.2 to run and to compile against it |
+| Gradle | **9.1+** | Minimum for Ghidra 12.2's `buildExtension.gradle` |
+| MCP Java SDK | **2.2.0** (`io.modelcontextprotocol.sdk:mcp`, released 2026-11-16) | Has the legacy server plus the new stateless `io.modelcontextprotocol.modern` server for spec **2026-07-28** |
+| HTTP container | Embedded Jetty 12 (Jakarta Servlet 6) | Bundled in the extension and shaded (relocated) |
+
+**Version policy:** Ghidra only loads an extension cleanly when the extension's `version` matches the running Ghidra version exactly. CI therefore builds **one zip per supported Ghidra release**. v1 supports 12.2 only. Later releases add the newest patch of the previous minor version (12.1.x, which runs on JDK 21) if that is cheap to do.
+
+---
+
+## 2. Design goals
+
+| Goal | What it means in practice |
+|---|---|
+| **Very simple install** | Download one zip, use *File → Install Extensions*, restart, tick one plugin. No Python bridge, no separate process, no pip or npm. |
+| **Zero-config connect** | The server starts automatically on `http://127.0.0.1:8790/mcp`. A status window shows a ready-to-paste client command. |
+| **Symbols-first tools** | Every tool accepts a symbol name (mangled or demangled, qualified or not) wherever it accepts an address. Results show symbol provenance (PDB, DWARF, analysis, user, default). |
+| **High-quality VT** | A "symbols-first" correlation pipeline with normalization of unstable compiler-generated names, conflict resolution, change classification, and a diff report that is useful for patch analysis. |
+| **LLM-friendly output** | Bounded output, cursor paging, and stable compact JSON. A small set of well-described tools instead of 80 tiny ones. |
+| **Safe by default** | Binds to localhost only, validates the `Origin` header, and keeps destructive operations behind an option. Every write runs in a Ghidra transaction, so the user can undo it. |
+
+Non-goals for v1: debugger integration, Ghidra Server multi-user workflows, remote (non-localhost) access, and BSim database administration.
+
+---
+
+## 3. User experience
+
+### Install (GUI)
+1. Download `BangerGhidraMCP-<ext-ver>-ghidra_12.2.zip` from GitHub Releases.
+2. In Ghidra, open **File → Install Extensions → `+`**, select the zip, and restart Ghidra.
+3. Open any program in **CodeBrowser**. Ghidra asks to configure the newly found plugins; tick **BangerMCP**. (Ghidra only shows this prompt in tools such as CodeBrowser, never in the project window. Power users can also add the plugin to the project window via *File → Configure* so the server runs without CodeBrowser.)
+4. The server starts. **Window → BangerMCP Status** shows:
+   - URL, state (running/stopped) and the connected request count
+   - copy buttons for client configs, for example:
+     ```
+     claude mcp add --transport http ghidra http://127.0.0.1:8790/mcp
+     ```
+     plus JSON snippets for other MCP clients.
+   - start, stop and restart buttons
+
+### Headless
+```
+analyzeHeadless <projDir> <projName> -process -noanalysis \
+    -postScript BangerMcpServe.java port=8790
+```
+The script blocks and serves every program in the project until it is stopped with `Ctrl+C` or the `shutdown` tool. This allows CI and batch VT without a GUI.
+
+### Settings (Tool Options → BangerMCP)
+- Port (default `8790`; can be overridden with the env var `BANGER_MCP_PORT`)
+- Auto-start (default on)
+- Allow write operations (default **on** for annotations such as rename, comment and retype)
+- Allow destructive operations (default **off**: delete, clear and bulk reject)
+- Optional bearer token (default off; when enabled it is generated and shown in the status window)
+- Maximum output size per tool result (default about 40 KB, after which paging takes over)
+
+---
+
+## 4. Architecture
+
+```
+┌──────────────────────── Ghidra JVM ────────────────────────────────┐
+│                                                                     │
+│  CodeBrowser tool(s) and/or FrontEnd (project window)               │
+│  ┌──────────────────────────┐  ┌──────────────────────────┐         │
+│  │ BangerMcpPlugin          │  │ BangerMcpPlugin          │  ...    │
+│  │  - menu: copy cmd, status│  │  - current program/addr  │         │
+│  └───────────┬──────────────┘  └───────────┬──────────────┘         │
+│              └──── attach/detach ──────────┘                        │
+│  ┌───────────▼──────────────────────────────────────────────────┐   │
+│  │ McpServerManager (JVM-wide, ref-counted, owns lifecycle)     │   │
+│  └───────────┬──────────────────────────────────────────────────┘   │
+│  ┌───────────▼──────────────────────────────────────────────────┐   │
+│  │ McpServerHost (no Ghidra deps; also used by headless script) │   │
+│  │   Jetty 12 ── /mcp ── ProtocolRouter                         │   │
+│  │                        ├─ ModernAdapter (spec 2026-07-28)     │   │
+│  │                        └─ LegacyAdapter (2025-xx, stateless)  │   │
+│  │   ToolRegistry (transport-agnostic tool definitions)         │   │
+│  └───────────┬──────────────────────────────────────────────────┘   │
+│              │                                                      │
+│  ┌───────────▼──────────────────────────────────────────────────┐   │
+│  │ Ghidra services layer                                        │   │
+│  │  ProgramResolver  · SymbolResolver · DecompilerPool          │   │
+│  │  TxRunner (transactions + undo labels) · JobManager (async)  │   │
+│  │  VtEngine (sessions, pipeline, classifier, reports)          │   │
+│  └──────────────────────────────────────────────────────────────┘   │
+└─────────────────────────────────────────────────────────────────────┘
+```
+
+### Key decisions
+
+1. **One server per JVM, owned by `McpServerManager`.** `BangerMcpPlugin` is an `ApplicationLevelPlugin`, so it can be enabled in CodeBrowser, in the project window (FrontEnd), or in both. Every enabled instance attaches to the same manager, and the server runs while at least one is attached. This means:
+   - installation uses Ghidra's automatic "new plugins found" prompt, which only appears in tools such as CodeBrowser; checked in the 12.2 sources, `FrontEndTool` never shows it;
+   - tools can open any program in the project (`DomainFile.getDomainObject` with their own consumer), which VT needs because VT always involves two programs;
+   - several CodeBrowser windows never fight over the port.
+
+   *(Revised during M0. The original plan put the server in a FrontEnd-only plugin, but that would have required a manual *File → Configure* step.)*
+
+2. **Both protocol generations are served on a single endpoint.** The SDK's modern server rejects a legacy `initialize`, so a small `ProtocolRouter` inspects the `MCP-Protocol-Version` header and the JSON-RPC method. It routes 2026-07-28 traffic to the modern stateless server and older traffic to the legacy stateless server (`McpStatelessSyncServer` with `HttpServletStatelessServerTransport`). Tools are defined once in `ToolRegistry`, and each adapter maps them to its SDK API. This keeps the extension working with old and new clients, and it isolates churn in the modern API, which the SDK says may change before 3.0.
+
+3. **Dependencies are shaded.** The MCP SDK, Jackson, Jetty and Reactor are packed into one relocated jar (`banger.shaded.*`) under `lib/`. Extensions share a classpath with Ghidra and with other extensions, so shading avoids version clashes with Jackson or Jetty jars on that classpath.
+
+4. **Threading model:**
+   - Reads run on Jetty worker threads under Ghidra's program locking. Programs are thread-safe for reads.
+   - Writes go through `TxRunner`, which wraps each in `program.withTransaction("MCP: <tool>", ...)` so every MCP edit can be undone with its own label.
+   - Nothing blocks the Swing EDT. UI navigation uses `Swing.runLater`.
+   - `DecompilerPool` keeps a bounded pool of `DecompInterface` objects per program, plus an LRU cache keyed by (program, function entry, modification number).
+
+5. **Long operations run as jobs.** VT correlators and full-program reports return a `job_id` right away. The client then checks `job_status` (progress, current step, partial results) or calls `job_cancel`. Each job runs as a Ghidra `Task` with a `TaskMonitor`, so it also appears in the GUI. This avoids HTTP timeouts and works the same under both protocol generations.
+
+6. **Output discipline.** Every list tool has `limit` and `cursor` parameters. Large text (decompilation, diffs) is truncated at the configured size, with a `next_cursor` to fetch more. Addresses are always `0x`-prefixed hex strings and are always paired with a symbol name.
+
+---
+
+## 5. Tool surface (v1)
+
+About 25 tools in a few groups. Every tool that takes a location accepts `target`, which can be a symbol name, a qualified name (`ns::Class::method`), a mangled name, or an address. Every tool takes `program` (the project path or name of an open program) and defaults to the active program.
+
+### 5.1 Project and program
+| Tool | Purpose |
+|---|---|
+| `list_programs` | Open programs plus project files (path, language, compiler, analyzed?, has symbols?) |
+| `program_info` | Image base, format, compiler, hashes, analysis state, and **symbol provenance summary** (PDB loaded? DWARF? count of functions by `SourceType`) |
+| `open_program` | Open a project file for MCP use without a UI |
+| `symbol_coverage` | Quality report: % of functions with real names, default-named functions, thunks, missing signatures. Use it to decide whether a build counts as symbolized. |
+
+### 5.2 Symbols-first navigation
+| Tool | Purpose |
+|---|---|
+| `search_symbols` | Regex or glob over names (mangled and demangled), with filters for namespace, symbol type, source and external. Paged. |
+| `get_symbol` | Full details for one symbol, including all names at that address |
+| `list_functions` | Filters: name, namespace or class, size, `has_default_name`, `is_thunk`, source. Paged. |
+| `list_namespaces` | Namespace and class tree from PDB or DWARF (classes, methods, vtables) |
+| `get_function` | Signature, calling convention, parameters and locals with storage, tags, **source file:line** (from Ghidra's source-file manager when DWARF or PDB line info exists), and caller and callee counts |
+| `decompile` | C output with optional line-to-address map. Cached. |
+| `disassemble` | Listing for a function or address range |
+| `xrefs` | References to and from a target, with symbolized endpoints |
+| `call_graph` | Callers and callees to depth N, with a node cap |
+| `search_types` / `get_type` | Data types (PDB and DWARF types are rich), as full struct, union or enum definitions in C syntax |
+| `search_strings` | Defined strings, each with the functions that reference it |
+| `source_lines` | Map address ↔ `file:line` both ways for symbolized builds |
+
+### 5.3 Annotation (writes, each in its own transaction)
+`rename`, `set_signature`, `set_comment`, `set_data_type` (on an address or a local or parameter), `create_struct_from_c`, `batch_annotate` (several edits in one transaction with one undo entry).
+
+### 5.4 Version tracking
+| Tool | Purpose |
+|---|---|
+| `vt_preflight` | Checks a source and destination pair: same language, both analyzed, symbol coverage on each side, and warnings (for example "destination has no PDB: symbol correlator will be weak") |
+| `vt_create_session` / `vt_open_session` / `vt_list_sessions` | Manage `VTSession` objects in the project |
+| `vt_run_pipeline` | **Job.** Runs a named pipeline (`symbols-first` by default, see §6) with thresholds and an auto-accept policy |
+| `vt_run_correlator` | **Job.** Runs a single correlator for expert use |
+| `vt_matches` | Lists and filters matches by status, correlator, score, confidence, match type, change class, or name |
+| `vt_match_detail` | Both functions side by side, a unified **decompiler diff**, an instruction diff, score breakdown, and competing matches |
+| `vt_accept` / `vt_reject` / `vt_clear` | By match ID or by filter. Bulk actions are gated by the destructive setting. |
+| `vt_apply_markup` | Ports names, signatures, comments, data types, labels and parameter names from source to destination, with configurable apply options |
+| `vt_unmatched` | Unmatched functions or data on either side, with ranked **candidate suggestions** |
+| `vt_diff_report` | **Job.** A patch-diff summary: identical, unchanged-after-normalization, changed (ranked by change size), added, removed, renamed. Output as Markdown or JSON. |
+| `vt_quality_report` | Uses symbol names as ground truth to measure how well each non-symbol correlator agreed with them (see §6.4) |
+
+### 5.5 Utility
+`job_status`, `job_cancel`, `current_location` (from CodeBrowser, if the tool plugin is enabled), `goto` (navigates the UI), and `shutdown` (headless only).
+
+Optional MCP **resources**: `ghidra://program/{name}/info`, `.../functions`, `.../strings`, and `vt://session/{name}/report`. Tools stay the primary interface because client support for resources varies.
+
+---
+
+## 6. High-quality version tracking design
+
+Symbolized builds make VT easier than stripped binaries, but naive name matching still goes wrong in predictable ways. The pipeline exists to handle those cases.
+
+### 6.1 The `symbols-first` pipeline
+Steps run in order. Each step only considers items that earlier steps left unmatched, except where noted.
+
+| # | Step | Correlator | Policy |
+|---|---|---|---|
+| 0 | Preflight | Built-in checks | Abort or warn on a language mismatch or an unanalyzed program |
+| 1 | **Exact mangled-name match** | Custom `MangledNameCorrelator` | Unique 1:1 matches are auto-accepted. Most precise, because mangled names encode the signature, so overloads are told apart. |
+| 2 | **Normalized symbol match** | Custom `NormalizedSymbolNameCorrelator` (§6.2) | 1:1 matches are auto-accepted. 1:N matches are left as candidates for step 6. |
+| 3 | Exact function bytes / instructions / mnemonics | Ghidra built-ins | Auto-accept when 1:1 and the names are not in conflict |
+| 4 | Duplicate function match | Ghidra built-in | Candidates only |
+| 5 | Exact and similar data match | Ghidra built-ins | Auto-accept exact 1:1 |
+| 6 | **Reference-based** (combined function and data references) | Ghidra built-in | Accept above a score threshold *and* only when it agrees with neighborhood evidence |
+| 7 | **Implied matches** | VT implied-match feature fed by accepted matches | Accept if the vote count reaches *k* (default 2) |
+| 8 | Similar symbol name | Ghidra built-in | Candidates only, used for renamed functions |
+| 9 | Conflict resolution | Custom | One-to-many → best combined evidence wins: symbol > bytes > refs > implied. The losers are rejected with a reason. |
+| 10 | Change classification | Custom (§6.3) | Runs over every accepted function match |
+
+Steps 1 and 2 are custom `VTProgramCorrelatorFactory` extension points. They appear in Ghidra's own VT GUI as well, so users gain from them even without MCP.
+
+### 6.2 Name normalization for unstable compiler names
+Rules that strip parts of a name that change between builds even when the code does not:
+- MSVC anonymous namespaces: `?A0x1b2c3d4e` → `?A0x*`; GCC and Clang: `(anonymous namespace)` and `_GLOBAL__N_1`.
+- Lambda and closure ordinals: `<lambda_3>`, `$_7`, `{lambda()#2}` → ordinal-free, then resolved by signature and references.
+- Compiler-generated local labels and thunks: `$LN12`, `__thunk_*`, `_ZThn*` adjustor thunks are matched through their target.
+- Static-local guards and dynamic initializers: `` `dynamic initializer for 'x'' ``, `$S1`, `_GLOBAL__sub_I_*`.
+- Template instantiations: compared on the canonical demangled form.
+- **Identical COMDAT folding (ICF):** many symbols at one address. All names count as a set, and the match is made on set overlap.
+- Ghidra default names (`FUN_`, `DAT_`, `LAB_`, `thunk_FUN_`) are **never** treated as symbol evidence.
+
+Normalization rules live in a data file (`normalization-rules.json`) so they can be extended without code changes. Each rule has unit tests.
+
+### 6.3 Change classification (per accepted match)
+| Class | Test |
+|---|---|
+| `identical` | Same bytes |
+| `relocated-only` | Bytes differ only in address or relocation operands (instructions compared with operands normalized) |
+| `codegen-only` | Different instructions but the same normalized decompiler output (P-code or decompiled C hash with variable names and constants masked) |
+| `changed` | Decompiler output differs. Scored by diff size and by changed calls, constants and branches. |
+| `signature-changed` | Parameter or return type, or calling convention, differs |
+
+`vt_diff_report` ranks `changed` functions by score. For each one it shows the changed callees and string or constant deltas, which is the core output for patch analysis.
+
+### 6.4 Measuring quality
+In symbolized builds, function names give **near-ground-truth**. `vt_quality_report`:
+- runs the non-symbol correlators (steps 3–8) blind;
+- compares their proposals against the symbol-based matches;
+- reports precision and recall per correlator and per score bucket, so thresholds can be tuned from evidence.
+
+This also lets us regression-test the pipeline in CI (§8).
+
+---
+
+## 7. Repository layout
+
+```
+BangerGhidraMCP/
+├─ PLAN.md
+├─ README.md                      # install in 4 steps + client snippets
+├─ LICENSE                        # MIT
+├─ extension.properties           # name, description, author, version=@extversion@
+├─ Module.manifest
+├─ build.gradle                   # applies Ghidra's buildExtension.gradle + shadow
+├─ settings.gradle
+├─ gradle.properties              # GHIDRA_INSTALL_DIR (or env var)
+├─ data/
+│  └─ normalization-rules.json
+├─ ghidra_scripts/
+│  └─ BangerMcpServe.java         # headless entry point
+├─ src/main/java/banger/mcp/
+│  ├─ BangerMcp.java  (assembles tool groups + server)
+│  ├─ plugin/    BangerMcpPlugin, McpServerManager, McpStatusProvider, McpOptions
+│  ├─ server/    McpServerHost, ProtocolRouter, ModernAdapter, LegacyAdapter,
+│  │             ToolRegistry, ToolDef, OriginFilter, TokenFilter
+│  ├─ ghidra/    ProgramResolver, SymbolResolver, DecompilerPool, TxRunner, JobManager, Paging
+│  ├─ tools/     ProgramTools, SymbolTools, FunctionTools, DecompileTools, XrefTools,
+│  │             TypeTools, AnnotateTools, VtTools, JobTools
+│  └─ vt/        SymbolsFirstPipeline, MangledNameCorrelatorFactory,
+│                NormalizedSymbolNameCorrelatorFactory, NameNormalizer,
+│                ConflictResolver, ChangeClassifier, DiffReport, QualityReport
+├─ src/test/java/...              # unit + Ghidra headless integration tests
+├─ test-fixtures/                 # sources + build scripts for VT fixture pairs
+└─ .github/workflows/
+   ├─ build.yml                   # matrix over supported Ghidra versions
+   └─ ghidra-watch.yml            # weekly: open an issue when a new Ghidra release appears
+```
+
+---
+
+## 8. Testing strategy
+
+| Level | What |
+|---|---|
+| Unit | `NameNormalizer` rules, paging and truncation, `ProtocolRouter` routing, `ChangeClassifier` on synthetic inputs |
+| Ghidra integration | `AbstractGhidraHeadlessIntegrationTest` with `ProgramBuilder` programs: symbol resolution, decompile, writes and undo |
+| MCP end-to-end | Start `McpServerHost` headless and call it with the SDK's **legacy and modern clients**; snapshot-test the tool list and the result shapes |
+| Protocol conformance | Run the official MCP server conformance scenarios against `/mcp` |
+| VT golden tests | Fixture pairs built in CI with DWARF debug info: (a) a small C++ project, v1 vs v2 with known edits, built with Clang and GCC; (b) zlib 1.3 vs 1.3.1. Assert precision/recall thresholds and expected `changed` functions. MSVC+PDB fixtures come later (M6). |
+| Install smoke | CI downloads Ghidra 12.2, installs the built zip into `Extensions/`, runs headless `BangerMcpServe.java`, and checks `list_programs` |
+
+---
+
+## 9. Milestones
+
+| M | Deliverable | Done when |
+|---|---|---|
+| **M0: Skeleton** ✅ | Gradle build on Ghidra 12.2 / JDK 25, shaded deps, plugin starts Jetty, `ping` + `list_programs`, headless script | Done: SDK legacy and modern clients pass end-to-end tests; headless smoke test in real Ghidra 12.2 passes. GUI install with Claude Code not yet verified by hand. |
+| **M1: Core read tools** | §5.1, §5.2, paging, decompiler pool and cache, status window with copy snippets | All read tools pass integration tests; outputs stay within the size limit |
+| **M2: Writes and context** | §5.3, tool plugin (current location, goto), options panel, Origin and token filters | Every write can be undone and is labeled; destructive ops are blocked unless enabled |
+| **M3: VT foundation** | Session tools, built-in correlators as jobs, `vt_matches`, `vt_match_detail`, accept/reject, markup apply | Can reproduce a manual VT session entirely over MCP |
+| **M4: Symbols-first VT** | Custom correlators, normalizer, pipeline, conflict resolver, change classifier, `vt_diff_report` | Golden fixtures reach ≥ 99% precision and ≥ 95% recall on functions (to be confirmed once the first fixtures exist) |
+| **M5: Quality and polish** | `vt_quality_report`, `vt_unmatched` suggestions, headless script, MCP resources, README with GIF | Install smoke test passes in CI; v1.0.0 released |
+| **M6 (stretch)** | Optional BSim-backed suggestions for unmatched functions; MSVC+PDB VT fixtures (Windows CI runner); a 12.1.x build in the matrix | — |
+
+---
+
+## 10. Risks and mitigations
+
+| Risk | Mitigation |
+|---|---|
+| The SDK's modern API may change before 3.0 | Tools are defined only in `ToolRegistry`, behind thin adapters. Pin the SDK version and upgrade deliberately. |
+| Clients split between legacy and 2026-07-28 protocols | `ProtocolRouter` serves both on one URL |
+| Dependency clashes on Ghidra's classpath | Shade and relocate everything. The CI install smoke test runs with other popular extensions present. |
+| VT internals (`ghidra.feature.vt.*`) change between Ghidra releases | CI matrix against each supported release, plus the weekly release watcher. VT access is wrapped in `VtEngine`. |
+| Ghidra rejects or warns on an extension version mismatch | One zip per Ghidra version; the release names include the Ghidra version |
+| Deadlocks between the EDT and program locks | No EDT work on request threads; UI calls use `Swing.runLater` only |
+| Huge outputs overflow LLM context | Hard byte caps, cursors, and `summary` modes on report tools |
+| Local security: DNS rebinding, other local processes | Bind to 127.0.0.1, strict `Origin` check, optional bearer token, destructive ops off by default |
+| Port clash with other Ghidra MCP servers already installed | Default port 8790 (not 8080 or 8089); the port is configurable; a clear error appears in the status window |
+
+---
+
+## 11. Decisions (resolved 2026-11-28)
+
+1. **Names:** the zip is `BangerGhidraMCP` and the MCP server name is `banger-ghidra`.
+2. **Version support:** v1 supports Ghidra 12.2 only.
+3. **Write defaults:** annotation writes are **on** by default. Destructive operations stay off.
+4. **Fixture toolchains:** DWARF fixtures (Clang/GCC on Linux CI) are enough for v1. MSVC/PDB fixtures are deferred to the M6 stretch.
+5. **License:** MIT.
