@@ -26,7 +26,12 @@ public final class Page {
 	 */
 	public static Map<String, Object> of(String key, List<?> items, ToolArgs args,
 			Map<String, Object> extras) {
-		int limit = Math.clamp(args.integer("limit", DEFAULT_LIMIT), 1, MAX_LIMIT);
+		return of(key, items, args, extras, DEFAULT_LIMIT);
+	}
+
+	public static Map<String, Object> of(String key, List<?> items, ToolArgs args,
+			Map<String, Object> extras, int defaultLimit) {
+		int limit = Math.clamp(args.integer("limit", defaultLimit), 1, MAX_LIMIT);
 		int offset = decode(args.string("cursor", null));
 		if (offset > items.size()) {
 			throw new ToolException("Cursor is past the end of the list; start again without a cursor.");
@@ -40,7 +45,8 @@ public final class Page {
 		return out;
 	}
 
-	private static int decode(String cursor) {
+	/** Decodes an offset cursor (0 when absent). */
+	public static int decode(String cursor) {
 		if (cursor == null || cursor.isBlank()) {
 			return 0;
 		}

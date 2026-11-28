@@ -1,0 +1,132 @@
+// Fixture for BangerGhidraMCP integration tests: a small program with rich symbols.
+// Exercises namespaces, classes, virtual methods, overloads, a lambda, an anonymous
+// namespace, global data, strings and a struct type. Rebuild with build-msvc.bat.
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+
+#define NOINLINE __declspec(noinline)
+
+namespace fixture {
+
+struct Packet {
+	unsigned int magic;
+	unsigned short version;
+	unsigned short flags;
+	char name[16];
+	int payload_length;
+	unsigned char *payload;
+};
+
+enum class Color { Red = 1, Green = 2, Blue = 4 };
+
+int g_counter = 0;
+const char *g_banner = "BangerGhidraMCP fixture banner";
+
+namespace {
+NOINLINE int hidden_helper(int x) {
+	return x * 3 + g_counter;
+}
+} // namespace
+
+class Shape {
+public:
+	virtual ~Shape() = default;
+	virtual double area() const = 0;
+	virtual const char *kind() const { return "shape"; }
+};
+
+class Rectangle : public Shape {
+public:
+	Rectangle(double w, double h) : w_(w), h_(h) {}
+	double area() const override { return w_ * h_; }
+	const char *kind() const override { return "rectangle"; }
+
+private:
+	double w_, h_;
+};
+
+class Circle : public Shape {
+public:
+	explicit Circle(double r) : r_(r) {}
+	double area() const override { return 3.14159 * r_ * r_; }
+	const char *kind() const override { return "circle"; }
+
+private:
+	double r_;
+};
+
+NOINLINE int checksum(const Packet &p) {
+	int sum = (int) p.magic ^ p.version ^ p.flags;
+	for (int i = 0; i < p.payload_length; i++) {
+		sum = (sum << 1) ^ p.payload[i];
+	}
+	return sum;
+}
+
+NOINLINE int scale(int value) {
+	return value * 2;
+}
+
+NOINLINE double scale(double value) {
+	return value * 2.5;
+}
+
+NOINLINE int apply_twice(int seed) {
+	auto twice = [](int v) { return hidden_helper(v) + 1; };
+	return twice(twice(seed));
+}
+
+NOINLINE bool parse_packet(const unsigned char *data, int length, Packet *out) {
+	if (length < 12) {
+		std::puts("parse_packet: buffer too small");
+		return false;
+	}
+	std::memcpy(&out->magic, data, 4);
+	if (out->magic != 0x42414E47) {
+		std::puts("parse_packet: bad magic");
+		return false;
+	}
+	out->version = (unsigned short) (data[4] | (data[5] << 8));
+	out->flags = (unsigned short) (data[6] | (data[7] << 8));
+	out->payload_length = length - 12;
+	out->payload = const_cast<unsigned char *>(data + 12);
+	std::strncpy(out->name, "packet", sizeof(out->name));
+	g_counter++;
+	return true;
+}
+
+NOINLINE Color pick_color(int n) {
+	switch (n % 3) {
+		case 0:
+			return Color::Red;
+		case 1:
+			return Color::Green;
+		default:
+			return Color::Blue;
+	}
+}
+
+} // namespace fixture
+
+int main(int argc, char **argv) {
+	using namespace fixture;
+	std::puts(g_banner);
+
+	unsigned char buf[32] = { 'G', 'N', 'A', 'B', 1, 0, 2, 0 };
+	Packet p{};
+	if (parse_packet(buf, argc + 20, &p)) {
+		std::printf("checksum=%d\n", checksum(p));
+	}
+
+	Shape *shapes[2] = { new Rectangle(2.0, argc), new Circle(argc) };
+	double total = 0;
+	for (Shape *s : shapes) {
+		std::printf("%s %f\n", s->kind(), s->area());
+		total += s->area();
+		delete s;
+	}
+	std::printf("%d %f %d %d\n", scale(argc), scale(total), apply_twice(argc),
+		(int) pick_color(argc));
+	return 0;
+}

@@ -13,7 +13,6 @@ import ghidra.framework.plugintool.Plugin;
 import ghidra.framework.plugintool.PluginInfo;
 import ghidra.framework.plugintool.PluginTool;
 import ghidra.framework.plugintool.util.PluginStatus;
-import ghidra.util.Msg;
 import ghidra.util.Swing;
 
 /**
@@ -36,6 +35,7 @@ public class BangerMcpPlugin extends Plugin implements ApplicationLevelPlugin {
 	private static final String MENU = "BangerMCP";
 
 	private final Consumer<String> statusListener = this::showStatus;
+	private McpStatusProvider statusProvider;
 
 	public BangerMcpPlugin(PluginTool tool) {
 		super(tool);
@@ -44,6 +44,8 @@ public class BangerMcpPlugin extends Plugin implements ApplicationLevelPlugin {
 	@Override
 	protected void init() {
 		super.init();
+		statusProvider = new McpStatusProvider(tool, getName());
+		tool.addComponentProvider(statusProvider, false);
 		createActions();
 		McpServerManager.get().attach(this, statusListener);
 	}
@@ -51,6 +53,10 @@ public class BangerMcpPlugin extends Plugin implements ApplicationLevelPlugin {
 	@Override
 	protected void dispose() {
 		McpServerManager.get().detach(this, statusListener);
+		if (statusProvider != null) {
+			statusProvider.dispose();
+			tool.removeComponentProvider(statusProvider);
+		}
 		super.dispose();
 	}
 
@@ -78,7 +84,7 @@ public class BangerMcpPlugin extends Plugin implements ApplicationLevelPlugin {
 		new ActionBuilder("BangerMCP Status", getName())
 				.menuPath("Tools", MENU, "Status...")
 				.menuGroup(MENU, "4")
-				.onAction(c -> showStatusDialog())
+				.onAction(c -> tool.showComponentProvider(statusProvider, true))
 				.buildAndInstall(tool);
 	}
 
@@ -105,11 +111,4 @@ public class BangerMcpPlugin extends Plugin implements ApplicationLevelPlugin {
 		Swing.runLater(() -> tool.setStatusInfo(status));
 	}
 
-	private void showStatusDialog() {
-		McpServerManager m = McpServerManager.get();
-		Msg.showInfo(this, tool.getToolFrame(), "BangerMCP",
-			(m.isRunning() ? "Running" : "Stopped") + "\n\nEndpoint: " + m.endpoint() +
-				"\nExtension version: " + ServerInfo.extensionVersion() +
-				"\n\nClaude Code:\n" + claudeCommand());
-	}
 }

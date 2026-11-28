@@ -8,3 +8,7 @@ lib/*.jar
 .settings/
 .idea/
 *.iml
+test-fixtures/**/*.exe
+test-fixtures/**/*.pdb
+test-fixtures/**/*.obj
+test-fixtures/**/*.ilk

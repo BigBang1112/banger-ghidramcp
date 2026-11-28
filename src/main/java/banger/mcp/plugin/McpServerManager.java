@@ -28,8 +28,10 @@ public final class McpServerManager {
 	private final Set<Object> clients = new LinkedHashSet<>();
 	private final List<Consumer<String>> statusListeners = new ArrayList<>();
 	private final GhidraEnv env = new GuiGhidraEnv();
-	private McpServerHost host;
+	private BangerMcp.Server server;
 	private String status = "BangerMCP: stopped";
+	private String lastError;
+	private long callsBeforeRestart;
 
 	private McpServerManager() {
 	}
@@ -56,13 +58,30 @@ public final class McpServerManager {
 	}
 
 	public synchronized boolean isRunning() {
-		return host != null && host.isRunning();
+		return server != null && server.host().isRunning();
 	}
 
 	/** The endpoint URL clients should connect to. */
 	public synchronized String endpoint() {
-		return host != null ? host.endpoint().toString()
+		return server != null ? server.host().endpoint().toString()
 				: "http://" + McpServerHost.LOOPBACK + ":" + configuredPort() + McpServerHost.ENDPOINT;
+	}
+
+	/** Tool calls served since Ghidra started. */
+	public synchronized long callCount() {
+		return callsBeforeRestart + (server == null ? 0 : server.registry().callCount());
+	}
+
+	public synchronized int toolCount() {
+		return server == null ? 0 : server.registry().list().size();
+	}
+
+	public synchronized String lastError() {
+		return lastError;
+	}
+
+	public synchronized String status() {
+		return status;
 	}
 
 	public synchronized void restart() {
@@ -71,36 +90,43 @@ public final class McpServerManager {
 	}
 
 	public synchronized void stop() {
-		if (host != null) {
-			host.stop();
-			host = null;
+		if (server != null) {
+			callsBeforeRestart += server.registry().callCount();
+			server.stop();
+			server = null;
 		}
 		setStatus("BangerMCP: stopped");
 	}
 
+	public synchronized void start() {
+		startAsync();
+	}
+
 	/** Starts the server off the calling (usually Swing) thread. */
 	private void startAsync() {
-		Thread t = new Thread(this::start, "BangerMCP-start");
+		Thread t = new Thread(this::doStart, "BangerMCP-start");
 		t.setDaemon(true);
 		t.start();
 	}
 
-	private void start() {
+	private void doStart() {
 		int port = configuredPort();
 		Exception failure;
 		synchronized (this) {
-			if (host != null || clients.isEmpty()) {
+			if (server != null || clients.isEmpty()) {
 				return;
 			}
-			McpServerHost h = BangerMcp.createServer(env, port);
+			BangerMcp.Server s = BangerMcp.createServer(env, port);
 			try {
-				h.start();
-				host = h;
-				setStatus("BangerMCP: listening on " + h.endpoint());
+				s.start();
+				server = s;
+				lastError = null;
+				setStatus("BangerMCP: listening on " + s.host().endpoint());
 				return;
 			}
 			catch (Exception e) {
 				failure = e;
+				lastError = e.getMessage();
 				setStatus("BangerMCP: failed to start (" + e.getMessage() + ")");
 			}
 		}

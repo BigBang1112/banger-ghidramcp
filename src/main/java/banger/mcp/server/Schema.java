@@ -35,6 +35,36 @@ public final class Schema {
 		return prop(name, "boolean", description);
 	}
 
+	/** A string restricted to {@code values}. */
+	public Schema choice(String name, String description, String... values) {
+		prop(name, "string", description);
+		@SuppressWarnings("unchecked")
+		Map<String, Object> p = (Map<String, Object>) properties.get(name);
+		p.put("enum", List.of(values));
+		return this;
+	}
+
+	/** The standard optional {@code program} argument. */
+	public Schema program() {
+		return string("program",
+			"Project path or name of the program (see list_programs). Defaults to the program " +
+				"active in Ghidra, or the only open one.");
+	}
+
+	/** The standard required {@code target} argument. */
+	public Schema target(String what) {
+		string("target", what + ": a symbol name (plain like 'main', qualified like " +
+			"'ns::Class::method', or mangled) or an address like '0x140001000'.");
+		return required("target");
+	}
+
+	/** The standard {@code limit} and {@code cursor} paging arguments. */
+	public Schema paging(int defaultLimit) {
+		integer("limit", "Maximum entries to return (default " + defaultLimit + ", max " +
+			Page.MAX_LIMIT + ").");
+		return string("cursor", "next_cursor from a previous call, to get the next page.");
+	}
+
 	public Schema required(String... names) {
 		required.addAll(List.of(names));
 		return this;

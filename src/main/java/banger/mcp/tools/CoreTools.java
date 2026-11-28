@@ -2,15 +2,15 @@ package banger.mcp.tools;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.regex.Pattern;
-import java.util.regex.PatternSyntaxException;
 
-import banger.mcp.ghidra.GhidraEnv;
+import banger.mcp.ghidra.Fmt;
+import banger.mcp.ghidra.GhidraContext;
 import banger.mcp.server.Page;
 import banger.mcp.server.Schema;
 import banger.mcp.server.ServerInfo;
@@ -23,35 +23,65 @@ import ghidra.framework.Application;
 import ghidra.framework.model.DomainFile;
 import ghidra.framework.model.DomainFolder;
 import ghidra.framework.model.Project;
+import ghidra.framework.options.Options;
+import ghidra.program.model.listing.Function;
 import ghidra.program.model.listing.Program;
+import ghidra.program.model.mem.MemoryBlock;
+import ghidra.program.model.sourcemap.SourceFileManager;
+import ghidra.program.model.symbol.SourceType;
+import ghidra.program.util.GhidraProgramUtilities;
 
-/** Milestone 0 tools: server health and the program inventory. */
+/** Server health, program inventory and the "how good are the symbols" report. */
 public final class CoreTools {
 
 	private CoreTools() {
 	}
 
-	public static void register(ToolRegistry registry, GhidraEnv env) {
+	public static void register(ToolRegistry registry, GhidraContext ctx) {
 		registry.register(new ToolDef("ping", "Ping",
 			"Checks that the Ghidra MCP server is reachable. Returns the extension and Ghidra " +
 				"versions and the active project name.",
-			Schema.empty(), ToolDef.Hints.READ_ONLY, args -> ping(env)));
+			Schema.empty(), ToolDef.Hints.READ_ONLY, args -> ping(ctx)));
 
 		registry.register(new ToolDef("list_programs", "List programs",
 			"Lists the programs in the active Ghidra project, including ones that are not open. " +
 				"Each entry has the project path (use it as the 'program' argument of other tools), " +
 				"whether it is open, and its language and compiler. Paged.",
-			Schema.object()
-					.string("name_pattern", "Optional regular expression matched against the project path (case-insensitive).")
-					.bool("open_only", "Only list programs that are open in a tool. Default false.")
-					.integer("limit", "Maximum entries to return (default 100, max 1000).")
-					.string("cursor", "next_cursor from a previous call, to get the next page.")
+			Match.args(Schema.object(), "the project path")
+					.bool("open_only", "Only list programs that are open. Default false.")
+					.paging(100)
 					.build(),
-			ToolDef.Hints.READ_ONLY, args -> listPrograms(env, args)));
+			ToolDef.Hints.READ_ONLY, args -> listPrograms(ctx, args)));
+
+		registry.register(new ToolDef("program_info", "Program info",
+			"Summary of one program: format, language, compiler, image base, hashes, memory " +
+				"blocks, analysis state, and whether debug info (PDB or DWARF) was applied. " +
+				"Call symbol_coverage to judge symbol quality in detail.",
+			Schema.object().program().build(),
+			ToolDef.Hints.READ_ONLY, args -> programInfo(ctx.program(args))));
+
+		registry.register(new ToolDef("open_program", "Open program",
+			"Opens a program from the project for use by other tools without opening it in a " +
+				"Ghidra window. Other tools open programs on demand anyway; use this to check a " +
+				"path or to keep a program loaded.",
+			Schema.object().string("path", "Project path or file name, from list_programs.")
+					.required("path").build(),
+			ToolDef.Hints.READ_ONLY, args -> {
+				Program p = ctx.programs().resolve(args.requireString("path"));
+				return programInfo(p);
+			}));
+
+		registry.register(new ToolDef("symbol_coverage", "Symbol coverage",
+			"Measures how well a program is symbolized: how many functions have real names " +
+				"(by source: imported from PDB/DWARF/exports, analysis, user) versus default " +
+				"FUN_ names, how many have signatures and source-line info, and gives a verdict " +
+				"(symbolized / partial / stripped). Use it first to decide how far to trust names.",
+			Schema.object().program().build(),
+			ToolDef.Hints.READ_ONLY, args -> symbolCoverage(ctx.program(args))));
 	}
 
-	private static ToolResult ping(GhidraEnv env) {
-		Project project = env.project();
+	private static ToolResult ping(GhidraContext ctx) {
+		Project project = ctx.env().project();
 		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("server", ServerInfo.NAME);
 		out.put("extension_version", ServerInfo.extensionVersion());
@@ -60,16 +90,16 @@ public final class CoreTools {
 		return ToolResult.json(out);
 	}
 
-	private static ToolResult listPrograms(GhidraEnv env, ToolArgs args) {
-		Project project = env.project();
+	private static ToolResult listPrograms(GhidraContext ctx, ToolArgs args) {
+		Project project = ctx.env().project();
 		if (project == null) {
 			throw new ToolException("No Ghidra project is open. Open a project in Ghidra first.");
 		}
-		Pattern pattern = compile(args.string("name_pattern", null));
+		var matcher = Match.from(args);
 		boolean openOnly = args.bool("open_only", false);
 
 		Set<String> openPaths = new HashSet<>();
-		for (Program p : env.openPrograms()) {
+		for (Program p : ctx.programs().openPrograms()) {
 			openPaths.add(p.getDomainFile().getPathname());
 		}
 
@@ -81,7 +111,7 @@ public final class CoreTools {
 		for (DomainFile df : files) {
 			String path = df.getPathname();
 			boolean isOpen = openPaths.contains(path);
-			if ((openOnly && !isOpen) || (pattern != null && !pattern.matcher(path).find())) {
+			if ((openOnly && !isOpen) || !matcher.test(path)) {
 				continue;
 			}
 			Map<String, String> meta = df.getMetadata();
@@ -108,15 +138,121 @@ public final class CoreTools {
 		}
 	}
 
-	private static Pattern compile(String regex) {
-		if (regex == null || regex.isBlank()) {
-			return null;
+	static ToolResult programInfo(Program p) {
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("name", p.getName());
+		out.put("path", p.getDomainFile().getPathname());
+		out.put("format", p.getExecutableFormat());
+		out.put("language", p.getLanguageID().getIdAsString());
+		out.put("compiler", p.getCompilerSpec().getCompilerSpecID().getIdAsString());
+		out.put("processor", p.getLanguage().getProcessor().toString());
+		out.put("endian", p.getLanguage().isBigEndian() ? "big" : "little");
+		out.put("pointer_size", p.getDefaultPointerSize());
+		out.put("image_base", Fmt.addr(p.getImageBase()));
+		out.put("executable_path", p.getExecutablePath());
+		out.put("md5", p.getExecutableMD5());
+		out.put("sha256", p.getExecutableSHA256());
+		out.put("analyzed", GhidraProgramUtilities.isAnalyzed(p));
+		out.putAll(debugInfo(p));
+		int external = 0;
+		for (Function f : p.getFunctionManager().getExternalFunctions()) {
+			external++;
 		}
-		try {
-			return Pattern.compile(regex, Pattern.CASE_INSENSITIVE);
+		out.put("functions", p.getFunctionManager().getFunctionCount() - external);
+		out.put("external_functions", external);
+		out.put("symbols", p.getSymbolTable().getNumSymbols());
+
+		List<Map<String, Object>> blocks = new ArrayList<>();
+		for (MemoryBlock b : p.getMemory().getBlocks()) {
+			Map<String, Object> m = new LinkedHashMap<>();
+			m.put("name", b.getName());
+			m.put("start", Fmt.addr(b.getStart()));
+			m.put("size", b.getSize());
+			m.put("perms", (b.isRead() ? "r" : "-") + (b.isWrite() ? "w" : "-") + (b.isExecute() ? "x" : "-"));
+			if (!b.isInitialized()) {
+				m.put("initialized", false);
+			}
+			blocks.add(m);
 		}
-		catch (PatternSyntaxException e) {
-			throw new ToolException("Invalid name_pattern regex: " + e.getDescription());
+		out.put("memory_blocks", blocks);
+		return ToolResult.json(out);
+	}
+
+	/** Debug-info flags recorded by Ghidra's PDB and DWARF analyzers. */
+	static Map<String, Object> debugInfo(Program p) {
+		Options info = p.getOptions(Program.PROGRAM_INFO);
+		Map<String, Object> m = new LinkedHashMap<>();
+		m.put("pdb_loaded", info.getBoolean("PDB Loaded", false));
+		m.put("dwarf_loaded", info.getBoolean("DWARF Loaded", false));
+		String pdbFile = info.getString("PDB File", null);
+		if (pdbFile != null) {
+			m.put("pdb_file", pdbFile);
 		}
+		m.put("source_files", p.getSourceFileManager().getMappedSourceFiles().size());
+		return m;
+	}
+
+	private static ToolResult symbolCoverage(Program p) {
+		SourceFileManager sfm = p.getSourceFileManager();
+		Map<SourceType, Integer> bySource = new EnumMap<>(SourceType.class);
+		int total = 0, thunks = 0, withSignature = 0, withLines = 0;
+		for (Function f : p.getFunctionManager().getFunctions(true)) {
+			total++;
+			if (f.isThunk()) {
+				thunks++;
+			}
+			bySource.merge(f.getSymbol().getSource(), 1, Integer::sum);
+			if (f.getSignatureSource() != SourceType.DEFAULT) {
+				withSignature++;
+			}
+			if (sfm.intersectsSourceMapEntry(f.getBody())) {
+				withLines++;
+			}
+		}
+		int named = total - bySource.getOrDefault(SourceType.DEFAULT, 0);
+		int fromDebugOrExports = bySource.getOrDefault(SourceType.IMPORTED, 0);
+		Map<String, Object> debug = debugInfo(p);
+		boolean hasDebug = (Boolean) debug.get("pdb_loaded") || (Boolean) debug.get("dwarf_loaded");
+		double namedRatio = total == 0 ? 0 : (double) named / total;
+
+		String verdict;
+		List<String> notes = new ArrayList<>();
+		if (namedRatio >= 0.8 && hasDebug) {
+			verdict = "symbolized";
+		}
+		else if (namedRatio >= 0.3 || hasDebug) {
+			verdict = "partial";
+		}
+		else {
+			verdict = "stripped";
+		}
+		if (!hasDebug) {
+			notes.add("No PDB or DWARF was applied; names come from exports, symbol tables or analysis only.");
+		}
+		if (!GhidraProgramUtilities.isAnalyzed(p)) {
+			notes.add("The program has not been auto-analyzed; function counts are incomplete.");
+		}
+		if (withLines == 0 && hasDebug) {
+			notes.add("No source-line mapping is present; source_lines will return nothing.");
+		}
+
+		Map<String, Object> sources = new LinkedHashMap<>();
+		for (SourceType s : SourceType.values()) {
+			sources.put(Fmt.source(s), bySource.getOrDefault(s, 0));
+		}
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("program", p.getName());
+		out.put("verdict", verdict);
+		out.put("functions", total);
+		out.put("named_functions", named);
+		out.put("named_ratio", Math.round(namedRatio * 1000) / 1000.0);
+		out.put("names_from_debug_or_exports", fromDebugOrExports);
+		out.put("names_by_source", sources);
+		out.put("thunks", thunks);
+		out.put("with_signature", withSignature);
+		out.put("with_source_lines", withLines);
+		out.putAll(debug);
+		out.put("notes", notes);
+		return ToolResult.json(out);
 	}
 }

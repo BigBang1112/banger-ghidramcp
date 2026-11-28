@@ -123,6 +123,10 @@ public final class McpServerHost {
 		}
 	}
 
+	public ToolRegistry registry() {
+		return registry;
+	}
+
 	public synchronized boolean isRunning() {
 		return jetty != null && jetty.isRunning();
 	}

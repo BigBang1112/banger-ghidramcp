@@ -5,7 +5,7 @@ A Ghidra extension that installs in one step and runs an **MCP server inside Ghi
 1. **Symbolized builds**: programs with PDB, DWARF or exported symbols. The tools look things up by symbol name first and treat addresses as the fallback.
 2. **High-quality version tracking (VT)**: matching and diffing two builds of the same software, using symbols as the strongest evidence.
 
-Status: **M0 done** (2026-11-28). The extension builds against Ghidra 12.2, installs, and serves `ping` and `list_programs` over both MCP protocol generations. Next: M1.
+Status: **M1 done** (2026-11-28). 18 read-only tools, a decompiler pool, the status window, and integration tests against a real PDB-symbolized build. Next: M2 (writes and UI context).
 
 ---
 
@@ -289,7 +289,7 @@ BangerGhidraMCP/
 | M | Deliverable | Done when |
 |---|---|---|
 | **M0: Skeleton** ✅ | Gradle build on Ghidra 12.2 / JDK 25, shaded deps, plugin starts Jetty, `ping` + `list_programs`, headless script | Done: SDK legacy and modern clients pass end-to-end tests; headless smoke test in real Ghidra 12.2 passes. GUI install with Claude Code not yet verified by hand. |
-| **M1: Core read tools** | §5.1, §5.2, paging, decompiler pool and cache, status window with copy snippets | All read tools pass integration tests; outputs stay within the size limit |
+| **M1: Core read tools** ✅ | §5.1, §5.2, paging, decompiler pool and cache, status window with copy snippets | Done: 21 integration tests pass in an in-process headless Ghidra on an MSVC+PDB fixture, including concurrent decompiles; all 18 tools verified over HTTP in headless Ghidra 12.2. Status window not yet checked by hand in the GUI. |
 | **M2: Writes and context** | §5.3, tool plugin (current location, goto), options panel, Origin and token filters | Every write can be undone and is labeled; destructive ops are blocked unless enabled |
 | **M3: VT foundation** | Session tools, built-in correlators as jobs, `vt_matches`, `vt_match_detail`, accept/reject, markup apply | Can reproduce a manual VT session entirely over MCP |
 | **M4: Symbols-first VT** | Custom correlators, normalizer, pipeline, conflict resolver, change classifier, `vt_diff_report` | Golden fixtures reach ≥ 99% precision and ≥ 95% recall on functions (to be confirmed once the first fixtures exist) |

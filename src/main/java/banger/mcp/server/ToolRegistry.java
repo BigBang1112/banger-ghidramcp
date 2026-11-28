@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -30,11 +31,30 @@ public final class ToolRegistry {
 		return tools.get(name);
 	}
 
+	/** Safety net only; tools page their own output well below this. */
+	static final int MAX_RESULT_CHARS = 200_000;
+
+	private final AtomicLong calls = new AtomicLong();
+
+	/** Number of tool calls served so far. */
+	public long callCount() {
+		return calls.get();
+	}
+
 	/** Runs a tool and converts every failure into an error result; never throws. */
 	public ToolResult invoke(ToolDef tool, Map<String, Object> arguments) {
+		calls.incrementAndGet();
 		try {
 			ToolResult result = tool.handler().call(new ToolArgs(arguments));
-			return result == null ? ToolResult.text("") : result;
+			if (result == null) {
+				return ToolResult.text("");
+			}
+			if (result.text().length() > MAX_RESULT_CHARS) {
+				return new ToolResult(result.text().substring(0, MAX_RESULT_CHARS) +
+					"\n[truncated: result exceeded " + MAX_RESULT_CHARS +
+					" characters; narrow the request or use limit/cursor]", result.isError());
+			}
+			return result;
 		}
 		catch (ToolException e) {
 			return ToolResult.error(e.getMessage());

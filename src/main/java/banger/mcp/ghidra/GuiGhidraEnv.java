@@ -5,6 +5,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 
+import docking.DockingWindowManager;
 import ghidra.app.services.ProgramManager;
 import ghidra.framework.main.AppInfo;
 import ghidra.framework.model.Project;
@@ -39,5 +40,15 @@ public final class GuiGhidraEnv implements GhidraEnv {
 			}
 		}
 		return result;
+	}
+
+	@Override
+	public Program activeProgram() {
+		DockingWindowManager dwm = DockingWindowManager.getActiveInstance();
+		if (dwm == null || !(dwm.getTool() instanceof PluginTool tool)) {
+			return null;
+		}
+		ProgramManager pm = tool.getService(ProgramManager.class);
+		return pm == null ? null : pm.getCurrentProgram();
 	}
 }

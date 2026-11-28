@@ -17,7 +17,6 @@ import java.util.List;
 
 import banger.mcp.BangerMcp;
 import banger.mcp.ghidra.FixedGhidraEnv;
-import banger.mcp.server.McpServerHost;
 import ghidra.app.script.GhidraScript;
 import ghidra.program.model.listing.Program;
 
@@ -59,10 +58,11 @@ public class BangerMcpServe extends GhidraScript {
 		if (currentProgram != null) {
 			programs.add(currentProgram);
 		}
-		McpServerHost host =
+		BangerMcp.Server server =
 			BangerMcp.createServer(new FixedGhidraEnv(state.getProject(), programs), port);
-		host.start();
-		println("BangerMCP listening on " + host.endpoint());
+		server.start();
+		println("BangerMCP listening on " + server.host().endpoint() + " (" +
+			server.registry().list().size() + " tools)");
 
 		long deadline = seconds > 0 ? System.currentTimeMillis() + seconds * 1000 : Long.MAX_VALUE;
 		try {
@@ -71,7 +71,7 @@ public class BangerMcpServe extends GhidraScript {
 			}
 		}
 		finally {
-			host.stop();
+			server.stop();
 			println("BangerMCP stopped");
 		}
 	}

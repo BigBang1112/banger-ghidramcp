@@ -96,6 +96,10 @@ def shadowExtensionJar = tasks.register('shadowExtensionJar', ShadowJar) {
 
 tasks.named('buildExtension', Zip) {
 	archiveBaseName = "${project.name}-${project.extVersion}-ghidra_${project.ghidra_version}"
+	// Gradle 9 zips are reproducible by default (all entries dated 1980). Ghidra recompiles a
+	// script only when its source is newer than the cached class, so after an upgrade the
+	// old compiled BangerMcpServe would keep running. Keep real timestamps.
+	preserveFileTimestamps = true
 	exclude '**/*-thin.jar'
 	// Repository files that are not part of the installed extension. Patterns are matched against
 	// source paths (relative to the project directory), not paths inside the zip.
@@ -114,6 +118,25 @@ tasks.named('processResources', ProcessResources) {
 	}
 }
 
+tasks.withType(JavaCompile).configureEach {
+	options.compilerArgs << '-Xlint:deprecation'
+}
+
+// Integration tests start a real headless Ghidra from the installation above and analyze the
+// fixture in test-fixtures/symbols (build it with build-msvc.bat; tests skip when it is missing).
 tasks.named('test', Test) {
 	useJUnitPlatform()
+	systemProperty 'ghidra.install.dir', new File(ghidraInstallDir).getCanonicalPath()
+	systemProperty 'fixture.dir', file('test-fixtures/symbols').absolutePath
+	systemProperty 'java.awt.headless', 'true'
+	systemProperty 'banger.dump', project.hasProperty('dump').toString()
+	maxHeapSize = '2g'
+	// Ghidra installs a global deserialization filter at startup, which the JDK refuses once
+	// Gradle's worker has deserialized anything; Ghidra documents setting it up front instead.
+	jvmArgs '-Djdk.serialFilterFactory=ghidra.framework.remote.GhidraSerialFilterFactory'
+	testLogging {
+		events 'failed', 'skipped'
+		showStandardStreams = project.hasProperty('dump')
+		exceptionFormat 'full'
+	}
 }

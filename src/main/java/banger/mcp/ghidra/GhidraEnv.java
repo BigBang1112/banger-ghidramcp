@@ -16,4 +16,9 @@ public interface GhidraEnv {
 
 	/** Programs currently open in any tool, without duplicates. */
 	List<Program> openPrograms();
+
+	/** The program the user is looking at, or null if unknown. */
+	default Program activeProgram() {
+		return null;
+	}
 }
