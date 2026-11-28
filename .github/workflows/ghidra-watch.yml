@@ -22,10 +22,10 @@ jobs:
         run: |
           latest=$(gh api repos/NationalSecurityAgency/ghidra/releases/latest --jq .tag_name | sed -E 's/^Ghidra_([0-9.]+)_build$/\1/')
           echo "Latest Ghidra: $latest"
-          if grep -q "ghidra: '$latest'" .github/workflows/build.yml; then
+          if grep -q "ghidra: '$latest'" .github/workflows/ci.yml; then
             echo "Already built for $latest"; exit 0
           fi
           title="Add a build for Ghidra $latest"
           if gh issue list --state open --search "$title in:title" --json number --jq 'length' | grep -q '^0$'; then
-            gh issue create --title "$title" --body "Ghidra $latest was released. Add it to the matrix in .github/workflows/build.yml (version, date, SHA-256 from the release page), check the JDK it requires, and run the tests."
+            gh issue create --title "$title" --body "Ghidra $latest was released. Add it to the matrix in .github/workflows/ci.yml (version, date, SHA-256 from the release page), check the JDK it requires, and run the tests."
           fi

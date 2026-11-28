@@ -169,7 +169,31 @@ The integration tests start a real headless Ghidra in the test JVM and analyze t
 
 ## CI
 
-[.github/workflows/build.yml](.github/workflows/build.yml) runs on Ubuntu. It downloads Ghidra 12.2 (checking its SHA-256), builds the DWARF fixtures with g++, runs the tests, runs the install smoke test, and uploads the zip. On a `v*` tag it attaches the zip to a GitHub release. [ghidra-watch.yml](.github/workflows/ghidra-watch.yml) opens an issue each week when a newer Ghidra is out, because extensions must match the Ghidra version exactly.
+Two workflows, kept apart so that only tag pushes can write anything:
+- [ci.yml](.github/workflows/ci.yml) runs on every push to `main` and every pull request, with read-only permissions. On Ubuntu it downloads Ghidra 12.2 (checking its SHA-256), builds the DWARF fixtures with g++, runs the tests, runs the install smoke test, and uploads the zip as an artifact.
+- [release.yml](.github/workflows/release.yml) runs only when a `v*` tag is pushed. It runs the whole of `ci.yml` first (as a reusable workflow, in the same run), then publishes the zips that just passed as one immutable release (see below). [ghidra-watch.yml](.github/workflows/ghidra-watch.yml) opens an issue each week when a newer Ghidra is out, because extensions must match the Ghidra version exactly.
+
+### Releasing (immutable releases)
+
+Releases are [immutable](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases): once published, a release's assets can't be changed or deleted, and its tag can never be moved or reused. GitHub also attaches a signed release attestation.
+
+One-time setup: turn on **Settings → General → Releases → Enable release immutability**, or run `gh api -X PUT repos/OWNER/REPO/immutable-releases`. This only affects releases published afterwards.
+
+The workflow can't read this setting beforehand, because its token isn't an admin token. Instead it checks every release right after publishing. If a release came out mutable (because the setting is off), it turns it back into a draft within seconds and fails. Turn the setting on and re-run the workflow.
+
+To release:
+1. Set `extVersion` in `gradle.properties` (for example `1.0.0`).
+2. Commit, then push the tag `v1.0.0`. The tag must match `extVersion`, because a wrong immutable tag can't be fixed later.
+
+`release.yml` then does the following, in order:
+1. Runs the full CI for every Ghidra version in the matrix.
+2. Gathers all zips and writes `SHA256SUMS`.
+3. Refuses if this tag is already published.
+4. Creates a **draft** with every asset attached, and checks the list.
+5. Publishes it once.
+6. Verifies `immutable: true` with `gh release verify` and `gh release verify-asset`. If the release isn't immutable, it's turned back into a draft.
+
+Anyone can check a download with `gh release verify-asset v1.0.0 BangerGhidraMCP-1.0.0-ghidra_12.2.zip`.
 
 Gradle must run on JDK 25. Third-party libraries (MCP SDK, Jetty, Jackson, Reactor) are relocated under `banger.shaded.*`, so they cannot clash with other extensions.
 
