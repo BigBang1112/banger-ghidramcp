@@ -2,10 +2,10 @@ package banger.mcp.vt;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 import ghidra.feature.vt.api.db.AssociationDatabaseManager;
 import ghidra.feature.vt.api.db.VTSessionDB;
-import ghidra.util.Lock;
 import ghidra.util.Msg;
 import ghidra.util.task.TaskMonitor;
 
@@ -28,6 +28,10 @@ import ghidra.util.task.TaskMonitor;
  * cache valid. Undo, redo and rollback cannot happen while a transaction is open, so calling
  * this at the start of an MCP transaction on the session keeps the cache valid for the rest
  * of that transaction.
+ * <p>
+ * Before 12.2, {@link ghidra.util.Lock} was a plain reentrant lock, and the reload cannot
+ * deadlock. This class does nothing there, and only uses the read/write lock API through
+ * {@link ReentrantReadWriteLock}, so it compiles against both.
  */
 public final class AcceptedCacheWarmup {
 
@@ -39,6 +43,9 @@ public final class AcceptedCacheWarmup {
 		Field invalid = null;
 		Method load = null;
 		try {
+			if (!ReentrantReadWriteLock.class.isAssignableFrom(ghidra.util.Lock.class)) {
+				throw new NoSuchMethodException("ghidra.util.Lock is not a read/write lock");
+			}
 			cache = AssociationDatabaseManager.class.getDeclaredField("acceptedStatusCache");
 			cache.setAccessible(true);
 			Class<?> type = cache.getType();
@@ -48,7 +55,7 @@ public final class AcceptedCacheWarmup {
 			load.setAccessible(true);
 		}
 		catch (ReflectiveOperationException | RuntimeException e) {
-			// A Ghidra version that changed this code, hopefully fixing it. Nothing to warm.
+			// A Ghidra version without the bug, or one that changed this code. Nothing to warm.
 			cache = null;
 			invalid = null;
 			load = null;
@@ -61,7 +68,7 @@ public final class AcceptedCacheWarmup {
 	private AcceptedCacheWarmup() {
 	}
 
-	/** True if this Ghidra version has the cache this class works around. */
+	/** True if this Ghidra version has the deadlock this class works around. */
 	public static boolean applies() {
 		return LOAD != null;
 	}
@@ -88,11 +95,13 @@ public final class AcceptedCacheWarmup {
 		if (!isInvalid(session)) {
 			return;
 		}
-		Lock lock = session.getLock();
-		if (lock.getReadHoldCount() > 0 && !lock.isWriteLockedByCurrentThread()) {
+		Object sessionLock = session.getLock();
+		if (!(sessionLock instanceof ReentrantReadWriteLock lock) ||
+			(lock.getReadHoldCount() > 0 && !lock.isWriteLockedByCurrentThread())) {
 			return;
 		}
-		try (Lock.Closeable c = lock.write()) {
+		lock.writeLock().lock();
+		try {
 			Object cache = CACHE.get(session.getAssociationManagerDBM());
 			if ((boolean) INVALID.get(cache)) {
 				LOAD.invoke(cache, TaskMonitor.DUMMY);
@@ -101,6 +110,9 @@ public final class AcceptedCacheWarmup {
 		catch (ReflectiveOperationException e) {
 			Msg.warn(AcceptedCacheWarmup.class,
 				"Could not reload the accepted associations of " + session.getName(), e);
+		}
+		finally {
+			lock.writeLock().unlock();
 		}
 	}
 }
