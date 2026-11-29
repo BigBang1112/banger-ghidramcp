@@ -1,7 +1,7 @@
 name: release
 
 # Pushing a v* tag builds and tests everything (the full ci.yml), then publishes one
-# immutable GitHub release with all the zips. See "Releasing" in README.md for the one-time
+# immutable GitHub release with all the zips. See "Releasing" in CONTRIBUTING.md for the one-time
 # repository setup.
 on:
   push:
@@ -80,7 +80,7 @@ jobs:
             exit 1
           fi
 
-      - name: Publish (becomes immutable)
+      - name: Publish
         run: gh release edit "$TAG" --draft=false
 
       - name: Verify the release is immutable and matches the build

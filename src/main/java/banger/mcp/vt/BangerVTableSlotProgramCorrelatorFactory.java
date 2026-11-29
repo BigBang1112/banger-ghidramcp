@@ -1,12 +1,9 @@
 package banger.mcp.vt;
 
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.TreeSet;
-import java.util.regex.Pattern;
 
 import ghidra.feature.vt.api.main.VTAssociationType;
 import ghidra.feature.vt.api.main.VTMatchInfo;
@@ -19,14 +16,8 @@ import ghidra.feature.vt.api.util.VTOptions;
 import ghidra.framework.options.ToolOptions;
 import ghidra.program.model.address.Address;
 import ghidra.program.model.address.AddressSetView;
-import ghidra.program.model.listing.Data;
 import ghidra.program.model.listing.Function;
 import ghidra.program.model.listing.Program;
-import ghidra.program.model.mem.Memory;
-import ghidra.program.model.mem.MemoryAccessException;
-import ghidra.program.model.mem.MemoryBlock;
-import ghidra.program.model.symbol.Symbol;
-import ghidra.program.model.symbol.SymbolIterator;
 import ghidra.util.exception.CancelledException;
 import ghidra.util.task.TaskMonitor;
 
@@ -79,133 +70,6 @@ public class BangerVTableSlotProgramCorrelatorFactory extends VTAbstractProgramC
 		return new Correlator(src, srcSet, dst, dstSet, options);
 	}
 
-	/** One vtable: its address, identity key and slot targets (null where not a function). */
-	record VTable(Address address, String key, List<Function> slots, int pointerSize) {
-		int length() {
-			return Math.max(1, slots.size()) * pointerSize;
-		}
-	}
-
-	/** MSVC "vftable" (RTTI and PDB spellings, including "{for `Base'}"), Itanium "vtable". */
-	private static final Pattern MSVC = Pattern.compile("^`?vftable'?(?:\\{for .*\\}|_for_.*)?$");
-	private static final Pattern ITANIUM = Pattern.compile("^(?:vtable|_ZTV.*)$");
-	private static final int MAX_SLOTS = 2048;
-
-	/** Finds the vtables of a program, keyed by class (plus an ordinal for repeats). */
-	static List<VTable> vtables(Program p, TaskMonitor monitor) throws CancelledException {
-		NameNormalizer nn = NameNormalizer.get();
-		Map<Address, String> found = new LinkedHashMap<>();
-		Map<Address, Boolean> itanium = new HashMap<>();
-		SymbolIterator it = p.getSymbolTable().getAllSymbols(false);
-		while (it.hasNext()) {
-			monitor.checkCancelled();
-			Symbol s = it.next();
-			String n = s.getName();
-			boolean ms = MSVC.matcher(n).matches();
-			boolean gnu = !ms && ITANIUM.matcher(n).matches();
-			if (!ms && !gnu || s.getAddress().isExternalAddress() ||
-				!s.getAddress().isMemoryAddress()) {
-				continue;
-			}
-			String key = gnu && n.startsWith("_ZTV") ? n.substring(4)
-					: nn.normalize(s.getParentNamespace().getName(true)) + "::" +
-						n.replace("`", "").replace("'", "");
-			// Prefer the longest (most specific) key at an address, e.g. PDB over RTTI spelling.
-			found.merge(s.getAddress(), key, (a, b) -> a.length() >= b.length() ? a : b);
-			itanium.put(s.getAddress(), gnu);
-		}
-		// Repeated keys (several vtables of one class under multiple inheritance) keep their order.
-		Map<String, Integer> ordinal = new HashMap<>();
-		List<VTable> out = new ArrayList<>();
-		for (Address a : new TreeSet<>(found.keySet())) {
-			String key = found.get(a);
-			int n = ordinal.merge(key, 1, Integer::sum);
-			List<Function> slots = slots(p, a, itanium.get(a));
-			if (!slots.isEmpty()) {
-				out.add(
-					new VTable(a, n == 1 ? key : key + "#" + n, slots, p.getDefaultPointerSize()));
-			}
-		}
-		return out;
-	}
-
-	private static List<Function> slots(Program p, Address vt, boolean itanium) {
-		int ptr = p.getDefaultPointerSize();
-		Memory mem = p.getMemory();
-		Address start = vt;
-		int count = -1;
-		try {
-			if (itanium) {
-				start = vt.add(2L * ptr); // offset-to-top, typeinfo
-			}
-			else {
-				// Ghidra's RTTI analysis defines the vftable as an array of exactly its slots.
-				Data d = p.getListing().getDataAt(vt);
-				if (d != null && (d.isArray() || d.isPointer()) && d.getLength() % ptr == 0 &&
-					d.getLength() > 0) {
-					count = d.getLength() / ptr;
-				}
-			}
-		}
-		catch (Exception e) {
-			return List.of();
-		}
-		List<Function> out = new ArrayList<>();
-		for (int i = 0; i < (count < 0 ? MAX_SLOTS : count); i++) {
-			Address slot;
-			try {
-				slot = start.add((long) i * ptr);
-			}
-			catch (Exception e) {
-				break;
-			}
-			if (count < 0 && i > 0 && endsHere(p, slot)) {
-				break;
-			}
-			Address target = pointerAt(p, mem, slot, ptr);
-			MemoryBlock b = target == null ? null : mem.getBlock(target);
-			if (b == null ||
-				!b.isExecute() && p.getFunctionManager().getFunctionAt(target) == null) {
-				if (count < 0) {
-					break; // walked past the end
-				}
-				out.add(null);
-				continue;
-			}
-			Function f = p.getFunctionManager().getFunctionAt(target);
-			if (f != null && f.isThunk()) {
-				Function t = f.getThunkedFunction(true);
-				f = t == null || t.isExternal() ? f : t;
-			}
-			out.add(f);
-		}
-		return out;
-	}
-
-	/** While walking: another labelled item starts here. */
-	private static boolean endsHere(Program p, Address a) {
-		for (Symbol s : p.getSymbolTable().getSymbols(a)) {
-			if (!s.isDynamic()) {
-				return true;
-			}
-		}
-		return false;
-	}
-
-	private static Address pointerAt(Program p, Memory mem, Address a, int ptr) {
-		try {
-			long v = ptr == 8 ? mem.getLong(a) : ptr == 4 ? mem.getInt(a) & 0xffffffffL : -1;
-			if (v <= 0) {
-				return null;
-			}
-			Address t = p.getAddressFactory().getDefaultAddressSpace().getAddress(v);
-			return mem.contains(t) ? t : null;
-		}
-		catch (MemoryAccessException | RuntimeException e) {
-			return null;
-		}
-	}
-
 	static final class Correlator extends VTAbstractProgramCorrelator {
 		Correlator(Program src, AddressSetView srcSet, Program dst, AddressSetView dstSet,
 				ToolOptions options) {
@@ -223,20 +87,20 @@ public class BangerVTableSlotProgramCorrelatorFactory extends VTAbstractProgramC
 			boolean data = getOptions().getBoolean(INCLUDE_DATA, true);
 			boolean allowDifferent = getOptions().getBoolean(ALLOW_DIFFERENT_LENGTHS, false);
 			monitor.setMessage("Finding source vtables");
-			List<VTable> srcTables = vtables(getSourceProgram(), monitor);
+			List<VTables.VTable> srcTables = VTables.find(getSourceProgram(), monitor);
 			monitor.setMessage("Finding destination vtables");
-			Map<String, VTable> dstByKey = new HashMap<>();
-			for (VTable t : vtables(getDestinationProgram(), monitor)) {
+			Map<String, VTables.VTable> dstByKey = new HashMap<>();
+			for (VTables.VTable t : VTables.find(getDestinationProgram(), monitor)) {
 				dstByKey.put(t.key(), t);
 			}
 
 			Map<Function, Map<Function, Integer>> votes = new LinkedHashMap<>();
 			Map<Function, Map<Function, Integer>> reverse = new HashMap<>();
 			monitor.initialize(srcTables.size());
-			for (VTable s : srcTables) {
+			for (VTables.VTable s : srcTables) {
 				monitor.checkCancelled();
 				monitor.incrementProgress(1);
-				VTable d = dstByKey.get(s.key());
+				VTables.VTable d = dstByKey.get(s.key());
 				if (d == null || (!allowDifferent && d.slots().size() != s.slots().size())) {
 					continue;
 				}

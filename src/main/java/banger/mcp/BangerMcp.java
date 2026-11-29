@@ -11,6 +11,7 @@ import banger.mcp.tools.CoreTools;
 import banger.mcp.tools.DataTools;
 import banger.mcp.tools.FunctionTools;
 import banger.mcp.tools.JobTools;
+import banger.mcp.tools.MemoryTools;
 import banger.mcp.tools.SymbolTools;
 import banger.mcp.tools.VtPipelineTools;
 import banger.mcp.tools.VtTools;
@@ -27,7 +28,8 @@ public final class BangerMcp {
 		symbols (PDB/DWARF) and on version tracking between builds.
 		Workflow: list_programs -> symbol_coverage (how much to trust names) -> search_symbols / \
 		list_functions -> get_function / decompile / xrefs. current_location tells you what \
-		the user is looking at.
+		the user is looking at. read_memory and search_memory work on raw bytes (tables, \
+		constants, undefined strings); get_vtable lists a C++ class's virtual functions.
 		Every tool that takes 'target' accepts a symbol name (plain, ns::qualified, or mangled) \
 		or an address like 0x140001000. 'program' is a project path from list_programs and \
 		defaults to the active program. Lists are paged: pass next_cursor back as 'cursor'.
@@ -85,6 +87,7 @@ public final class BangerMcp {
 		SymbolTools.register(registry, ctx);
 		FunctionTools.register(registry, ctx);
 		DataTools.register(registry, ctx);
+		MemoryTools.register(registry, ctx);
 		WriteTools.register(registry, ctx);
 		JobTools.register(registry, ctx);
 		VtTools.register(registry, ctx);
