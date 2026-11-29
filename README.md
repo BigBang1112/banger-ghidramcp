@@ -17,9 +17,10 @@ Needs Ghidra **12.2** (JDK 25) or **12.1.x** (JDK 21). Ghidra only loads extensi
 
 1. Download `BangerGhidraMCP-<version>-ghidra_<your Ghidra version>.zip` from [Releases](https://github.com/BigBang1112/banger-ghidramcp/releases).
 2. In Ghidra, open **File → Install Extensions**, click **+**, pick the zip and restart Ghidra.
-3. Open a program in **CodeBrowser**. When Ghidra says it found new plugins, tick **BangerMCP**.
 
-The status bar should now show `BangerMCP: listening on http://127.0.0.1:8790/mcp`.
+The server now starts with Ghidra and listens on `http://127.0.0.1:8790/mcp`, even with only the project window open.
+
+Optionally, open a program in **CodeBrowser** and tick **BangerMCP** when Ghidra says it found new plugins. That adds the status bar, the **Tools → BangerMCP** menu and the settings, and lets the assistant see where you are (`current_location`). To get the same in the project window, tick it under **File → Configure** there.
 
 ### Connecting a client
 
@@ -36,7 +37,7 @@ For other clients, **Tools → BangerMCP → Copy MCP Client JSON** copies a rea
 Settings are in **Edit → Tool Options → BangerMCP** and are shared by every Ghidra window:
 
 - **Port** (`8790`): the `BANGER_MCP_PORT` environment variable overrides it
-- **Start Automatically** (on)
+- **Start Automatically** (on): start the server when Ghidra starts
 - **Allow Write Operations** (on): renames, comments, signatures, types
 - **Allow Destructive Operations** (off): anything that overwrites existing information, such as `set_data_type` with `force`
 - **Require Bearer Token** (off): a token is generated for you, and the copy buttons include it

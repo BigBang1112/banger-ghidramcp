@@ -13,17 +13,44 @@ import banger.mcp.ghidra.GhidraEnv;
 import banger.mcp.ghidra.GuiGhidraEnv;
 import banger.mcp.server.McpServerHost;
 import banger.mcp.server.ToolPolicy;
+import ghidra.framework.main.AppInfo;
+import ghidra.framework.main.FrontEndTool;
 import ghidra.framework.model.Project;
+import ghidra.framework.model.ProjectListener;
 import ghidra.util.Msg;
+import ghidra.util.Swing;
 
 /**
- * Owns the one MCP server of this Ghidra instance. Every tool that enables
- * {@link BangerMcpPlugin} attaches here; the server runs while at least one is attached.
- * Also the live {@link ToolPolicy}: write/destructive switches apply without a restart.
+ * Owns the one MCP server of this Ghidra instance. The server runs while at least one client
+ * is attached: Ghidra itself from startup ({@link BangerMcpInitializer}), so it needs no tool
+ * open, plus every tool that enables {@link BangerMcpPlugin} (for the status bar, status
+ * window and the user's location). Also the live {@link ToolPolicy}: write/destructive
+ * switches apply without a restart.
  */
 public final class McpServerManager implements ToolPolicy {
 
 	private static final McpServerManager INSTANCE = new McpServerManager();
+
+	/** The client that stands for Ghidra itself; never detached. */
+	private static final Object APPLICATION = new Object() {
+		@Override
+		public String toString() {
+			return "Ghidra";
+		}
+	};
+
+	/** Releases what the server opened from a project when the project window closes it. */
+	private final ProjectListener projectListener = new ProjectListener() {
+		@Override
+		public void projectOpened(Project project) {
+			// Nothing to do: the resolvers scope themselves to the active project.
+		}
+
+		@Override
+		public void projectClosed(Project project) {
+			McpServerManager.this.projectClosed(project);
+		}
+	};
 
 	private final Set<Object> clients = new LinkedHashSet<>();
 	private final List<Consumer<String>> statusListeners = new ArrayList<>();
@@ -101,7 +128,40 @@ public final class McpServerManager implements ToolPolicy {
 		settingsListeners.remove(l);
 	}
 
-	/** Registers a plugin instance; starts the server when it is the first one. */
+	/**
+	 * Keeps the server running for as long as Ghidra runs, with or without tools open, and
+	 * starts it now if Start Automatically is on. Called once, at startup in the GUI.
+	 */
+	public void startWithApplication() {
+		attach(APPLICATION, status -> {
+			// no status bar of its own; tools with the plugin show the status
+		});
+		watchProjects();
+	}
+
+	/**
+	 * Registers {@link #projectListener} with the project window. Initializers run before the
+	 * project window exists, so this waits for it on a background thread.
+	 */
+	private void watchProjects() {
+		Thread t = new Thread(() -> {
+			try {
+				FrontEndTool frontEnd;
+				while ((frontEnd = AppInfo.getFrontEndTool()) == null) {
+					Thread.sleep(500);
+				}
+				FrontEndTool fe = frontEnd;
+				Swing.runLater(() -> fe.addProjectListener(projectListener));
+			}
+			catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+			}
+		}, "BangerMCP-watch-projects");
+		t.setDaemon(true);
+		t.start();
+	}
+
+	/** Registers a client (Ghidra itself, or a plugin instance); starts the server for the first. */
 	public synchronized void attach(Object client, Consumer<String> statusListener) {
 		statusListeners.add(statusListener);
 		statusListener.accept(status);

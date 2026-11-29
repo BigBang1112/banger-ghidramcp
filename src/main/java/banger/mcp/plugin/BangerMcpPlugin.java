@@ -11,9 +11,6 @@ import ghidra.MiscellaneousPluginPackage;
 import ghidra.app.plugin.PluginCategoryNames;
 import ghidra.app.plugin.ProgramPlugin;
 import ghidra.framework.main.ApplicationLevelPlugin;
-import ghidra.framework.main.FrontEndTool;
-import ghidra.framework.model.Project;
-import ghidra.framework.model.ProjectListener;
 import ghidra.framework.options.OptionsChangeListener;
 import ghidra.framework.options.ToolOptions;
 import ghidra.framework.plugintool.PluginInfo;
@@ -26,9 +23,11 @@ import ghidra.util.HelpLocation;
 import ghidra.util.Swing;
 
 /**
- * Runs the BangerMCP server while enabled, and tells it where the user is. Can be added to
- * CodeBrowser (Ghidra offers it automatically after the extension is installed) and/or the
- * project window; all instances share one server.
+ * The BangerMCP user interface in a tool: status bar, status window, menu actions and options,
+ * and it tells the server where the user is (current_location). The server itself starts with
+ * Ghidra ({@link BangerMcpInitializer}) and runs without this plugin. Can be added to
+ * CodeBrowser (Ghidra offers it after the extension is installed) and/or the project window;
+ * all instances share one server.
  */
 //@formatter:off
 @PluginInfo(
@@ -54,18 +53,6 @@ public class BangerMcpPlugin extends ProgramPlugin
 	private static final String MENU = "BangerMCP";
 
 	private final Consumer<String> statusListener = this::showStatus;
-	/** Registered in the project window only: that tool lives across project switches. */
-	private final ProjectListener projectListener = new ProjectListener() {
-		@Override
-		public void projectOpened(Project project) {
-			// Nothing to do: the resolvers scope themselves to the active project.
-		}
-
-		@Override
-		public void projectClosed(Project project) {
-			McpServerManager.get().projectClosed(project);
-		}
-	};
 	private McpStatusProvider statusProvider;
 	private ToolOptions options;
 	/** Runs on any thread; the options are updated on the Swing thread. */
@@ -84,9 +71,6 @@ public class BangerMcpPlugin extends ProgramPlugin
 		tool.addComponentProvider(statusProvider, false);
 		createActions();
 		registerOptions();
-		if (tool instanceof FrontEndTool frontEnd) {
-			frontEnd.addProjectListener(projectListener);
-		}
 		McpServerManager.get().addSettingsListener(settingsListener);
 		McpServerManager.get().attach(this, statusListener);
 	}
@@ -94,9 +78,6 @@ public class BangerMcpPlugin extends ProgramPlugin
 	@Override
 	protected void dispose() {
 		UiContext.clear(tool);
-		if (tool instanceof FrontEndTool frontEnd) {
-			frontEnd.removeProjectListener(projectListener);
-		}
 		McpServerManager.get().removeSettingsListener(settingsListener);
 		if (options != null) {
 			options.removeOptionsChangeListener(this);
@@ -150,7 +131,7 @@ public class BangerMcpPlugin extends ProgramPlugin
 			"TCP port on 127.0.0.1. The " + Settings.PORT_ENV +
 				" environment variable overrides it.");
 		options.registerOption(O_AUTOSTART, Settings.DEFAULTS.autoStart(), help,
-			"Start the server when Ghidra opens a tool with this plugin.");
+			"Start the server when Ghidra starts. It runs without CodeBrowser or any tool open.");
 		options.registerOption(O_WRITES, Settings.DEFAULTS.allowWrites(), help,
 			"Allow tools that modify programs (rename, comments, types...). Every edit can be undone.");
 		options.registerOption(O_DESTRUCTIVE, Settings.DEFAULTS.allowDestructive(), help,
