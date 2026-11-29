@@ -27,6 +27,7 @@ import banger.mcp.server.ToolResult;
 import banger.mcp.vt.CrossArchMarkup;
 import banger.mcp.vt.LineDiff;
 import banger.mcp.vt.Preflight;
+import banger.mcp.vt.VtOps;
 import banger.mcp.vt.VtSessions;
 import ghidra.feature.vt.api.db.VTSessionDB;
 import ghidra.feature.vt.api.main.VTAssociation;
@@ -50,6 +51,7 @@ import ghidra.feature.vt.api.markuptype.PreCommentMarkupType;
 import ghidra.feature.vt.api.markuptype.RepeatableCommentMarkupType;
 import ghidra.feature.vt.api.markuptype.VTMarkupType;
 import ghidra.feature.vt.api.util.VTOptions;
+import ghidra.feature.vt.gui.plugin.AddressCorrelatorManager;
 import ghidra.feature.vt.gui.util.VTMatchApplyChoices;
 import ghidra.feature.vt.gui.util.VTOptionDefines;
 import ghidra.framework.model.DomainFile;
@@ -200,6 +202,11 @@ public final class VtTools {
 						"default", "replace", "replace_default_only", "add")
 					.bool("use_source_namespace",
 						"Move renamed functions into the source's namespace (default true).")
+					.anyObject("destinations",
+						"Where markup goes when it cannot be found automatically (listed under " +
+							"problems): {\"<source address>\": \"<destination address or " +
+							"symbol>\"}. Applies to the selected markup kinds and is stored " +
+							"with the session.")
 					.build(),
 			ToolDef.Hints.WRITE, args -> applyMarkup(ctx, args)));
 
@@ -711,10 +718,17 @@ public final class VtTools {
 		}
 
 		List<Map<String, Object>> markup = new ArrayList<>();
-		for (VTMarkupItem item : a.getMarkupItems(TaskMonitor.DUMMY)) {
+		AddressCorrelatorManager correlators = new AddressCorrelatorManager(() -> s);
+		for (VTMarkupItem item : VtOps.markupItems(a, correlators, TaskMonitor.DUMMY)) {
 			Map<String, Object> mi = new LinkedHashMap<>();
 			mi.put("kind", kindName(item.getMarkupType()));
 			mi.put("status", item.getStatus().getDescription());
+			mi.put("source_address", Fmt.addr(item.getSourceAddress()));
+			Address dest = VtOps.destination(item);
+			mi.put("destination_address", dest == null ? null : Fmt.addr(dest));
+			if (dest != null) {
+				mi.put("destination_source", item.getDestinationAddressSource());
+			}
 			mi.put("source_value", item.getSourceValue() == null ? null
 					: Fmt.clip(item.getSourceValue().getDisplayString(), 200));
 			mi.put("destination_value", item.getCurrentDestinationValue() == null ? null
@@ -889,6 +903,27 @@ public final class VtTools {
 		return opts;
 	}
 
+	/** The 'destinations' argument: source address to destination address. */
+	private static Map<Address, Address> destinations(VTSessionDB s, ToolArgs args) {
+		Object arg = args.asMap().get("destinations");
+		if (arg == null) {
+			return Map.of();
+		}
+		if (!(arg instanceof Map<?, ?> m)) {
+			throw new ToolException("destinations must be an object: {\"<source address>\": " +
+				"\"<destination address>\"}.");
+		}
+		Map<Address, Address> out = new LinkedHashMap<>();
+		for (Map.Entry<?, ?> e : m.entrySet()) {
+			Address from =
+				Targets.locate(s.getSourceProgram(), String.valueOf(e.getKey())).address();
+			Address to =
+				Targets.locate(s.getDestinationProgram(), String.valueOf(e.getValue())).address();
+			out.put(from, to);
+		}
+		return out;
+	}
+
 	private static ToolResult applyMarkup(GhidraContext ctx, ToolArgs args) {
 		VTSessionDB s = sessions(ctx).resolve(args.string("session", null));
 		List<VTAssociation> sel = chosen(s, args, true);
@@ -903,6 +938,8 @@ public final class VtTools {
 			Preflight.isCrossArchitecture(s.getSourceProgram(), s.getDestinationProgram())
 					? new CrossArchMarkup(s.getSourceProgram(), s.getDestinationProgram())
 					: null;
+		AddressCorrelatorManager correlators = new AddressCorrelatorManager(() -> s);
+		Map<Address, Address> explicit = destinations(s, args);
 		Writes.run(s, "apply markup to " + sel.size() + " matches", () -> {
 			for (VTAssociation a : sel) {
 				VTAssociationStatus st = a.getStatus();
@@ -923,7 +960,8 @@ public final class VtTools {
 					}
 				}
 				counts[2]++;
-				Collection<VTMarkupItem> items = a.getMarkupItems(TaskMonitor.DUMMY);
+				Collection<VTMarkupItem> items =
+					VtOps.markupItems(a, correlators, kinds, explicit, TaskMonitor.DUMMY);
 				for (VTMarkupItem item : items) {
 					VTMarkupType t = item.getMarkupType();
 					if (!kinds.contains(t)) {
@@ -931,6 +969,22 @@ public final class VtTools {
 					}
 					if (!item.canApply()) {
 						counts[1]++; // already applied, identical, or nothing to apply
+						continue;
+					}
+					if (VtOps.destination(item) == null) {
+						// Applying would only fail, and mark the item failed in the session.
+						Map<String, Object> p = new LinkedHashMap<>();
+						p.put("match", id(a));
+						p.put("kind", kindName(t));
+						p.put("source_address", Fmt.addr(item.getSourceAddress()));
+						p.put("destination_range", VtOps.destinationRange(a));
+						p.put("reason", "no destination address: nothing in the matched " +
+							(a.getType() == VTAssociationType.FUNCTION ? "function" : "data") +
+							" corresponds to the source address. Compare the two (decompile or " +
+							"disassemble), then call vt_apply_markup again with destinations " +
+							"{\"" + Fmt.addr(item.getSourceAddress()) + "\": \"<address in " +
+							"destination_range>\"}.");
+						problems.add(p);
 						continue;
 					}
 					VTMarkupItemApplyActionType act = action(mode, t);

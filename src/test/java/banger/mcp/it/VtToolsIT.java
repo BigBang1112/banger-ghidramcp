@@ -2,6 +2,8 @@ package banger.mcp.it;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -19,6 +21,23 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
 import banger.mcp.server.ToolResult;
+import banger.mcp.vt.VtSessions;
+import ghidra.feature.vt.api.db.VTSessionDB;
+import ghidra.feature.vt.api.main.VTAssociation;
+import ghidra.feature.vt.api.main.VTAssociationStatus;
+import ghidra.feature.vt.api.main.VTMarkupItem;
+import ghidra.feature.vt.api.main.VTMarkupItemApplyActionType;
+import ghidra.feature.vt.api.main.VTMarkupItemStatus;
+import ghidra.feature.vt.api.markuptype.LabelMarkupType;
+import ghidra.feature.vt.api.util.VersionTrackingApplyException;
+import ghidra.program.model.address.Address;
+import ghidra.program.model.listing.CommentType;
+import ghidra.program.model.listing.Function;
+import ghidra.program.model.listing.Program;
+import ghidra.program.model.symbol.SourceType;
+import ghidra.util.exception.CancelledException;
+import ghidra.util.exception.InvalidInputException;
+import ghidra.util.task.TaskMonitor;
 
 /**
  * A manual version tracking workflow over MCP, v1 -> v2 of the fixture: annotate the old build,
@@ -31,6 +50,8 @@ class VtToolsIT {
 	private static GhidraFixture.Session s;
 	private static String checksumMatch;
 	private static String colorMatch;
+	/** A label in v1 that the test places in v2 by giving its destination. */
+	private static Address placedSource;
 
 	@BeforeAll
 	static void setUp() throws Exception {
@@ -61,6 +82,33 @@ class VtToolsIT {
 			"fixture::color_for_index"));
 		obj("set_comment", Map.of("program", "vt_v1.exe", "target", "fixture::parse_packet",
 			"comment", "Parses the BANG header (v1 notes)"));
+		// A label and an EOL comment inside a function. Ghidra gives their markup items no
+		// destination address; it has to be correlated within the matched function.
+		Program v1 = s.program;
+		Function pp = null;
+		for (Function f : v1.getFunctionManager().getFunctions(true)) {
+			if (f.getName().equals("parse_packet")) {
+				pp = f;
+			}
+		}
+		assertNotNull(pp, "parse_packet in v1");
+		Address inner = v1.getListing().getInstructionAfter(pp.getEntryPoint()).getAddress();
+		int tx = v1.startTransaction("test: inner label");
+		try {
+			v1.getSymbolTable()
+					.createLabel(inner, "after_prologue", pp, SourceType.USER_DEFINED);
+			v1.getListing().setComment(inner, CommentType.EOL, "v1 inner note");
+			// One the caller places itself (vt_apply_markup 'destinations').
+			placedSource = v1.getListing().getInstructionAfter(inner).getAddress();
+			v1.getSymbolTable()
+					.createLabel(placedSource, "placed_by_caller", pp, SourceType.USER_DEFINED);
+		}
+		catch (InvalidInputException e) {
+			throw new AssertionError(e);
+		}
+		finally {
+			v1.endTransaction(tx, true);
+		}
 
 		JsonObject info = obj("vt_create_session",
 			Map.of("source", "vt_v1.exe", "destination", "vt_v2.exe", "name", "it_session"));
@@ -178,6 +226,8 @@ class VtToolsIT {
 			Map.of("query", "parse_packet", "type", "function", "correlator", "Exact Symbol")));
 		JsonObject all = obj("vt_apply_markup", Map.of("markup", "function_name,comments"));
 		assertTrue(all.getAsJsonObject("applied").has("plate_comment"), all.toString());
+		// The EOL comment inside the function has its destination correlated (see below).
+		assertTrue(all.getAsJsonObject("applied").has("eol_comment"), all.toString());
 		JsonObject pp =
 			obj("get_function", Map.of("program", "vt_v2.exe", "target", "fixture::parse_packet"));
 		assertTrue(pp.get("plate_comment").getAsString().contains("v1 notes"), pp.toString());
@@ -185,6 +235,73 @@ class VtToolsIT {
 			obj("get_function", Map.of("program", "vt_v2.exe", "target", "fixture::choose_color"))
 					.get("name")
 					.getAsString());
+
+		// Before the fix, applying the inner label failed and Ghidra stored "Apply Failed" on
+		// it, which it never applies again. Recreate that state: the tool must retry the item.
+		VTSessionDB session = s.context.service(VtSessions.class, () -> new VtSessions(s.context))
+				.resolve("it_session");
+		int failed = 0;
+		int tx = session.startTransaction("test: failed label");
+		try {
+			for (VTAssociation a : session.getAssociationManager().getAssociations()) {
+				if (a.getStatus() != VTAssociationStatus.ACCEPTED) {
+					continue;
+				}
+				for (VTMarkupItem item : a.getMarkupItems(TaskMonitor.DUMMY)) {
+					if (item.getMarkupType() == LabelMarkupType.INSTANCE &&
+						!item.getSourceAddress().equals(a.getSourceAddress())) {
+						// Drop the destination the earlier apply correlated for it.
+						item.setDefaultDestinationAddress(null, null);
+						assertThrows(VersionTrackingApplyException.class,
+							() -> item.apply(VTMarkupItemApplyActionType.ADD, null));
+						assertEquals(VTMarkupItemStatus.FAILED_APPLY, item.getStatus());
+						failed++;
+					}
+				}
+			}
+		}
+		catch (CancelledException e) {
+			throw new AssertionError(e);
+		}
+		finally {
+			session.endTransaction(tx, true);
+		}
+		assertTrue(failed >= 1, "the inner label's markup item");
+
+		// Labels and comments inside a function have their destination correlated, as in
+		// Ghidra's version tracking window, instead of failing for want of an address. Where
+		// the caller says where a label goes, that wins over the correlator.
+		Program v2 = s.context.programs().resolve("vt_v2.exe");
+		Function pp2 = null;
+		for (Function f : v2.getFunctionManager().getFunctions(true)) {
+			if (f.getName().equals("parse_packet")) {
+				pp2 = f;
+			}
+		}
+		assertNotNull(pp2, "parse_packet in v2");
+		Address chosen = v2.getListing().getInstructionAfter(pp2.getEntryPoint()).getAddress();
+		chosen = v2.getListing().getInstructionAfter(chosen).getAddress();
+		chosen = v2.getListing().getInstructionAfter(chosen).getAddress();
+		JsonObject inner = obj("vt_apply_markup", Map.of("markup", "labels,eol_comment",
+			"destinations", Map.of("0x" + placedSource, "0x" + chosen)));
+		JsonObject applied = inner.getAsJsonObject("applied");
+		assertTrue(applied.has("labels"), inner.toString());
+		assertEquals(0, inner.getAsJsonArray("problems").size(), inner.toString());
+		// parse_packet changed in v2, and Ghidra's correlator cannot place the instruction
+		// after the entry; it is found from the entry, instruction by instruction.
+		Address afterEntry = v2.getListing().getInstructionAfter(pp2.getEntryPoint()).getAddress();
+		assertEquals(List.of(afterEntry), labelAddresses(v2, "after_prologue"), inner.toString());
+		assertEquals("v1 inner note", v2.getListing().getComment(CommentType.EOL, afterEntry));
+		assertEquals(List.of(chosen), labelAddresses(v2, "placed_by_caller"), inner.toString());
+	}
+
+	private static List<Address> labelAddresses(Program p, String name) {
+		List<Address> out = new java.util.ArrayList<>();
+		var it = p.getSymbolTable().getSymbols(name);
+		while (it.hasNext()) {
+			out.add(it.next().getAddress());
+		}
+		return out;
 	}
 
 	@Test
