@@ -169,6 +169,44 @@ class ReadToolsIT {
 	}
 
 	@Test
+	void decompileSeveralTargetsInOneCall() {
+		String text = g.call("decompile", Map.of("targets",
+			List.of("fixture::parse_packet", "fixture::checksum", "no_such_function"),
+			"max_lines", 3));
+		int pp = text.indexOf("// fixture::parse_packet @ ");
+		int cs = text.indexOf("// fixture::checksum @ ");
+		assertTrue(pp >= 0 && cs > pp, "both functions, in the order asked: " + text);
+		assertTrue(text.contains("(lines 1-3 of "), text);
+		assertTrue(text.contains("// no_such_function: "),
+			"unknown target reported inline: " + text);
+		assertFalse(text.contains("next_cursor"), text);
+
+		ToolResult withCursor = g.callRaw("decompile",
+			Map.of("targets", List.of("fixture::checksum"), "cursor", "3"));
+		assertTrue(withCursor.isError(), withCursor.text());
+		ToolResult tooMany = g.callRaw("decompile",
+			Map.of("targets", java.util.Collections.nCopies(51, "fixture::checksum")));
+		assertTrue(tooMany.isError() && tooMany.text().contains("At most 50"), tooMany.text());
+	}
+
+	@Test
+	void getFunctionSeveralTargetsBrief() {
+		JsonObject r = obj("get_function", Map.of("targets",
+			List.of("fixture::parse_packet", "fixture::checksum", "no_such_function"), "brief",
+			true, "max_related", 1));
+		JsonArray fs = r.getAsJsonArray("functions");
+		assertEquals(2, fs.size(), r.toString());
+		JsonObject pp = fs.get(0).getAsJsonObject();
+		assertEquals("fixture::parse_packet", pp.get("target").getAsString());
+		assertEquals("fixture::parse_packet", pp.get("name").getAsString());
+		assertFalse(pp.has("locals") || pp.has("parameters"), "brief: " + pp);
+		assertTrue(pp.getAsJsonObject("callers").getAsJsonArray("functions").size() <= 1,
+			pp.toString());
+		assertEquals("no_such_function",
+			r.getAsJsonArray("errors").get(0).getAsJsonObject().get("target").getAsString());
+	}
+
+	@Test
 	void disassembleListsTheFunction() {
 		String text =
 			g.call("disassemble", Map.of("target", "fixture::checksum", "include_bytes", true));

@@ -7,6 +7,7 @@ import java.util.Map;
 import banger.mcp.ghidra.GhidraContext;
 import banger.mcp.ghidra.Jobs;
 import banger.mcp.ghidra.Writes;
+import banger.mcp.server.Page;
 import banger.mcp.server.Schema;
 import banger.mcp.server.ToolArgs;
 import banger.mcp.server.ToolDef;
@@ -18,6 +19,7 @@ import banger.mcp.vt.Preflight;
 import banger.mcp.vt.QualityReport;
 import banger.mcp.vt.SymbolsFirstPipeline;
 import banger.mcp.vt.TypePorter;
+import banger.mcp.vt.UnmatchedCache;
 import banger.mcp.vt.UnmatchedSuggestions;
 import banger.mcp.vt.VtSessions;
 import ghidra.feature.vt.api.db.VTSessionDB;
@@ -161,24 +163,83 @@ public final class VtPipelineTools {
 				"other build and the reasons: proposals from correlators, call-graph position " +
 				"(called from the counterpart of its caller, or calling the counterpart of its " +
 				"callee), similar names, and size. Accept a candidate with vt_set_status " +
-				"{action: accept, matches: [\"<source>-><destination>\"]}. Paged.",
+				"{action: accept, matches: [\"<source>-><destination>\"]}. Paged. Large sessions " +
+				"take a while to compute: that runs as a job, and the call returns its job_id " +
+				"if it is not done in wait_seconds; call vt_unmatched again with the same " +
+				"arguments when it is. The list is kept while you page through it with cursor; " +
+				"rows matched meanwhile are marked now_matched_to, candidates matched elsewhere " +
+				"now_matched. A call without cursor recomputes it if the session changed.",
 			Schema.object()
 					.string("session", "Session (default: the only open one).")
 					.choice("side",
 						"Which build's unmatched functions. Default destination (what is new).",
 						"destination", "source")
 					.integer("candidates", "Candidates per function (default 3, max 10).")
+					.bool("with_candidates",
+						"Only functions that have at least one candidate (default false).")
+					.integer("wait_seconds", Jobs.WAIT_DOC)
 					.paging(50)
 					.build(),
-			ToolDef.Hints.READ_ONLY, args -> {
-				VTSessionDB s = VtTools.sessions(ctx).resolve(args.string("session", null));
-				boolean source = "source".equals(args.string("side", "destination"));
-				List<Map<String, Object>> rows = UnmatchedSuggestions.build(s, source,
-					Math.clamp(args.integer("candidates", 3), 1, 10),
-					ghidra.util.task.TaskMonitor.DUMMY);
-				return ToolResult.json(banger.mcp.server.Page.of("unmatched", rows, args,
-					Map.of("side", source ? "source" : "destination"), 50));
-			}));
+			ToolDef.Hints.READ_ONLY, args -> unmatched(ctx, args)));
+	}
+
+	private static ToolResult unmatched(GhidraContext ctx, ToolArgs args) throws Exception {
+		VTSessionDB s = VtTools.sessions(ctx).resolve(args.string("session", null));
+		boolean source = "source".equals(args.string("side", "destination"));
+		int perFunction = Math.clamp(args.integer("candidates", 3), 1, 10);
+		UnmatchedCache cache = ctx.service(UnmatchedCache.class, UnmatchedCache::new);
+		String key = UnmatchedCache.key(source, perFunction);
+		// Continuing a listing (cursor) keeps it as it was; starting one wants it current.
+		boolean continuing = args.has("cursor");
+		Jobs.Job job;
+		synchronized (cache) {
+			UnmatchedSuggestions.Result r = cache.result(s, key);
+			if (r != null && (continuing || r.stamp.equals(UnmatchedSuggestions.stamp(s)))) {
+				return ToolResult.json(unmatchedPage(s, r, args));
+			}
+			job = cache.running(s, key);
+			if (job == null) {
+				job = ctx.jobs().submit("vt_unmatched", monitor -> {
+					UnmatchedSuggestions.Result built =
+						UnmatchedSuggestions.build(s, source, perFunction, monitor);
+					cache.put(s, key, built);
+					Map<String, Object> done = new LinkedHashMap<>();
+					done.put("unmatched", built.rows.size());
+					done.put("with_candidates", built.withCandidates().size());
+					done.put("next", "Call vt_unmatched again with the same arguments.");
+					return done;
+				});
+				cache.running(s, key, job);
+			}
+		}
+		job = ctx.jobs()
+				.await(job.id(),
+					Jobs.waitSeconds(args.integer("wait_seconds", Jobs.DEFAULT_WAIT_SECONDS)));
+		UnmatchedSuggestions.Result r = cache.result(s, key);
+		if (job.state() == Jobs.State.DONE && r != null) {
+			return ToolResult.json(unmatchedPage(s, r, args));
+		}
+		Map<String, Object> status = job.describe();
+		if (job.isRunning()) {
+			status.put("then", "When job_status says done, call vt_unmatched again with the " +
+				"same arguments.");
+		}
+		return ToolResult.json(status);
+	}
+
+	private static Map<String, Object> unmatchedPage(VTSessionDB s, UnmatchedSuggestions.Result r,
+			ToolArgs args) {
+		List<UnmatchedSuggestions.Row> rows =
+			args.bool("with_candidates", false) ? r.withCandidates() : r.rows;
+		Map<String, Object> extras = new LinkedHashMap<>();
+		extras.put("side", r.source ? "source" : "destination");
+		extras.put("computed_seconds_ago", (System.currentTimeMillis() - r.builtAt) / 1000);
+		if (!r.stamp.equals(UnmatchedSuggestions.stamp(s))) {
+			extras.put("changed_since", "The session changed since this list was computed. " +
+				"Call without cursor to recompute it.");
+		}
+		return Page.of("unmatched", rows.size(),
+			i -> UnmatchedSuggestions.render(s, r, rows.get(i)), args, extras, 50);
 	}
 
 	private static Program[] programs(GhidraContext ctx, ToolArgs args) {

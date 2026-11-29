@@ -1,6 +1,8 @@
 package banger.mcp.server;
 
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 
 /** Typed, forgiving access to tool call arguments. */
@@ -31,6 +33,45 @@ public final class ToolArgs {
 			throw new ToolException("Missing required argument '" + name + "'.");
 		}
 		return v;
+	}
+
+	/** A list of strings; a single string counts as a list of one. Empty when absent. */
+	public List<String> strings(String name) {
+		Object v = values.get(name);
+		if (v == null) {
+			return List.of();
+		}
+		if (v instanceof List<?> list) {
+			List<String> out = new ArrayList<>(list.size());
+			for (Object o : list) {
+				if (o != null && !o.toString().isBlank()) {
+					out.add(o.toString().trim());
+				}
+			}
+			return out;
+		}
+		return v.toString().isBlank() ? List.of() : List.of(v.toString().trim());
+	}
+
+	/**
+	 * The targets of a tool that takes {@code target} or {@code targets} (see
+	 * {@link Schema#targets}): 'targets' if given, else the single 'target'.
+	 */
+	public List<String> targets(int max) {
+		List<String> list = strings("targets");
+		if (list.isEmpty()) {
+			return List.of(requireString("target"));
+		}
+		if (list.size() > max) {
+			throw new ToolException("At most " + max + " targets per call, got " + list.size() +
+				". Split them into several calls.");
+		}
+		return list;
+	}
+
+	/** True if the call names several targets through {@code targets}. */
+	public boolean isBatch() {
+		return !strings("targets").isEmpty();
 	}
 
 	public int integer(String name, int defaultValue) {

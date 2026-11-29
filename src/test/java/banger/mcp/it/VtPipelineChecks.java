@@ -1,6 +1,7 @@
 package banger.mcp.it;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
@@ -231,6 +232,24 @@ abstract class VtPipelineChecks {
 			List.of(best.get("address").getAsString() + "->" + row.get("address").getAsString())))
 					.get("accepted")
 					.getAsInt());
+
+		// Paging on (cursor) keeps the list as computed and marks what was matched meanwhile;
+		// a new listing (no cursor) is computed afresh.
+		JsonObject paged = obj("vt_unmatched", Map.of("session", sessionName(), "side",
+			"destination", "limit", 500, "cursor", "0"));
+		assertTrue(paged.has("changed_since"), paged.toString());
+		assertEquals(best.get("address").getAsString(),
+			rowFor(paged.getAsJsonArray("unmatched"), "fixture::choose_color").get("now_matched_to")
+					.getAsString());
+		JsonObject fresh = obj("vt_unmatched",
+			Map.of("session", sessionName(), "side", "destination", "limit", 500));
+		assertFalse(fresh.toString().contains("\"fixture::choose_color\""), fresh.toString());
+		JsonObject withCandidates = obj("vt_unmatched", Map.of("session", sessionName(), "side",
+			"destination", "limit", 500, "with_candidates", true));
+		for (JsonElement e : withCandidates.getAsJsonArray("unmatched")) {
+			assertFalse(e.getAsJsonObject().getAsJsonArray("candidates").isEmpty(), e.toString());
+		}
+		assertTrue(withCandidates.get("total").getAsInt() <= fresh.get("total").getAsInt());
 
 		// An id nobody proposed becomes a manual match.
 		Program a = session().context.programs().resolve(v1());

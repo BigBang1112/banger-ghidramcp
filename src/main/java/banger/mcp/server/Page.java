@@ -1,8 +1,10 @@
 package banger.mcp.server;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.IntFunction;
 
 /**
  * Cursor paging over an in-memory list. The cursor is an opaque string the client passes back
@@ -31,32 +33,44 @@ public final class Page {
 
 	public static Map<String, Object> of(String key, List<?> items, ToolArgs args,
 			Map<String, Object> extras, int defaultLimit) {
+		return of(key, items.size(), items::get, args, extras, defaultLimit);
+	}
+
+	/**
+	 * Like {@link #of(String, List, ToolArgs, Map, int)}, but only the items on the page are
+	 * produced, by {@code item}: for long lists whose entries are expensive to render.
+	 */
+	public static Map<String, Object> of(String key, int total, IntFunction<?> item,
+			ToolArgs args, Map<String, Object> extras, int defaultLimit) {
 		int limit = Math.clamp(args.integer("limit", defaultLimit), 1, MAX_LIMIT);
 		int offset = decode(args.string("cursor", null));
-		if (offset > items.size()) {
+		if (offset > total) {
 			throw new ToolException(
 				"Cursor is past the end of the list; start again without a cursor.");
 		}
-		int end = Math.min(items.size(), offset + limit);
+		int end = Math.min(total, offset + limit);
 		// Stop early rather than exceed the size budget: a cut-off JSON result is unusable.
+		List<Object> page = new ArrayList<>();
 		int chars = 0;
 		for (int i = offset; i < end; i++) {
-			chars += GSON.toJson(items.get(i)).length() + 1;
+			Object o = item.apply(i);
+			chars += GSON.toJson(o).length() + 1;
 			if (chars > MAX_PAGE_CHARS && i > offset) {
 				end = i;
 				break;
 			}
+			page.add(o);
 		}
 
 		Map<String, Object> out = new LinkedHashMap<>(extras);
-		out.put("total", items.size());
-		out.put(key, items.subList(offset, end));
-		out.put("next_cursor", end < items.size() ? Integer.toString(end) : null);
+		out.put("total", total);
+		out.put(key, page);
+		out.put("next_cursor", end < total ? Integer.toString(end) : null);
 		return out;
 	}
 
 	/** Size budget per page, well below ToolRegistry's hard cap. */
-	static final int MAX_PAGE_CHARS = 120_000;
+	public static final int MAX_PAGE_CHARS = 120_000;
 
 	private static final com.google.gson.Gson GSON = new com.google.gson.Gson();
 

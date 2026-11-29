@@ -11,6 +11,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Predicate;
 
 import banger.mcp.ghidra.DecompilerPool.Decompiled;
@@ -53,6 +54,19 @@ public final class FunctionTools {
 	private static final int DEFAULT_INSTRUCTIONS = 300;
 	private static final int MAX_INSTRUCTIONS = 3000;
 	private static final int RELATED_LIMIT = 50;
+	private static final int MAX_RELATED = 500;
+	/** Most targets one get_function or decompile call accepts. */
+	static final int MAX_BATCH = 50;
+	private static final int BATCH_DECOMPILE_LINES = 60;
+	private static final int BATCH_TIMEOUT_SECONDS = 15;
+	private static final com.google.gson.Gson GSON = new com.google.gson.Gson();
+	/**
+	 * A decompile batch stops starting functions after this long and lists the rest, so the
+	 * call returns before clients give up on it (some do after 60 seconds).
+	 */
+	static final long BATCH_TIME_BUDGET_MILLIS = 40_000;
+	/** Decompilers per program in {@link banger.mcp.ghidra.DecompilerPool}. */
+	private static final int BATCH_WORKERS = 2;
 
 	private FunctionTools() {
 	}
@@ -81,13 +95,17 @@ public final class FunctionTools {
 			"Details of one function in a binary: signature, calling convention, parameters and " +
 				"locals with storage, thunk target, tags, comment, source file:line (when line " +
 				"info exists), and its callers and callees. Pair it with decompile to work out " +
-				"what a function does.",
+				"what a function does. Several functions at once with 'targets'; 'brief' keeps " +
+				"only name, signature, size, callers and callees.",
 			Schema.object()
 					.program()
-					.target("Function to describe (or any address inside it)")
+					.targets("Function to describe (or any address inside it)", MAX_BATCH)
+					.bool("brief",
+						"Only name, signature, size, callers and callees. Default false.")
+					.integer("max_related", "Callers and callees listed (each still counted in " +
+						"full): default " + RELATED_LIMIT + ", 0-" + MAX_RELATED + ".")
 					.build(),
-			ToolDef.Hints.READ_ONLY,
-			args -> getFunction(ctx.program(args), args.requireString("target"))));
+			ToolDef.Hints.READ_ONLY, args -> getFunctions(ctx.program(args), args)));
 
 		registry.register(new ToolDef("decompile", "Decompile",
 			"Decompiles a function of a binary to C pseudocode with Ghidra's decompiler. The " +
@@ -95,15 +113,19 @@ public final class FunctionTools {
 				"do' question. Takes a function name or an address; current_location gives the " +
 				"function the user is looking at. Results are cached until the program changes. " +
 				"Long output is split into pages of lines; pass next_cursor back as 'cursor'. " +
-				"Set with_addresses to prefix each line with the lowest address it maps to.",
+				"Set with_addresses to prefix each line with the lowest address it maps to. " +
+				"'targets' decompiles several functions in one call (the first max_lines of " +
+				"each; cursor then does not apply), for example to skim or compare many.",
 			Schema.object()
 					.program()
-					.target("Function to decompile (or any address inside it)")
+					.targets("Function to decompile (or any address inside it)", MAX_BATCH)
 					.bool("with_addresses", "Prefix lines with their address. Default false.")
 					.integer("max_lines",
-						"Lines per page (default " + DEFAULT_DECOMPILE_LINES + ").")
+						"Lines per page (default " + DEFAULT_DECOMPILE_LINES + "; with targets, " +
+							"lines per function, default " + BATCH_DECOMPILE_LINES + ").")
 					.string("cursor", "next_cursor from a previous call.")
-					.integer("timeout_seconds", "Decompiler timeout (default 60).")
+					.integer("timeout_seconds", "Decompiler timeout per function (default 60; " +
+						"with targets " + BATCH_TIMEOUT_SECONDS + ").")
 					.build(),
 			ToolDef.Hints.READ_ONLY, args -> decompile(ctx, ctx.program(args), args)));
 
@@ -226,12 +248,63 @@ public final class FunctionTools {
 	// -------------------------------------------------------------------------------------------
 	// get_function
 
-	private static ToolResult getFunction(Program p, String target) {
-		Function f = Targets.resolveFunction(p, target);
+	private static ToolResult getFunctions(Program p, ToolArgs args) {
+		boolean brief = args.bool("brief", false);
+		int maxRelated = Math.clamp(args.integer("max_related", RELATED_LIMIT), 0, MAX_RELATED);
+		if (!args.isBatch()) {
+			Function f = Targets.resolveFunction(p, args.requireString("target"));
+			return ToolResult.json(describe(p, f, brief, maxRelated));
+		}
+		List<Map<String, Object>> functions = new ArrayList<>();
+		List<Map<String, Object>> errors = new ArrayList<>();
+		List<String> notIncluded = new ArrayList<>();
+		int chars = 0;
+		for (String t : args.targets(MAX_BATCH)) {
+			if (!notIncluded.isEmpty()) {
+				notIncluded.add(t);
+				continue;
+			}
+			try {
+				Map<String, Object> d = new LinkedHashMap<>();
+				d.put("target", t);
+				d.putAll(describe(p, Targets.resolveFunction(p, t), brief, maxRelated));
+				int len = GSON.toJson(d).length() + 1;
+				if (chars + len > Page.MAX_PAGE_CHARS && !functions.isEmpty()) {
+					notIncluded.add(t);
+					continue;
+				}
+				chars += len;
+				functions.add(d);
+			}
+			catch (ToolException e) {
+				errors.add(Map.of("target", t, "error", e.getMessage()));
+			}
+		}
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("functions", functions);
+		if (!errors.isEmpty()) {
+			out.put("errors", errors);
+		}
+		if (!notIncluded.isEmpty()) {
+			out.put("not_included", notIncluded);
+			out.put("next", "The result reached its size limit. Call again with these " +
+				"targets, or with brief or a smaller max_related.");
+		}
+		return ToolResult.json(out);
+	}
+
+	private static Map<String, Object> describe(Program p, Function f, boolean brief,
+			int maxRelated) {
 		Map<String, Object> out = Fmt.funcRef(f);
 		Symbol s = f.getSymbol();
 		out.put("source", Fmt.source(s.getSource()));
 		out.put("signature", f.getPrototypeString(false, false));
+		if (brief) {
+			out.put("size", f.getBody().getNumAddresses());
+			out.put("callers", related(f.getCallingFunctions(TaskMonitor.DUMMY), maxRelated));
+			out.put("callees", related(f.getCalledFunctions(TaskMonitor.DUMMY), maxRelated));
+			return out;
+		}
 		out.put("signature_source", Fmt.source(f.getSignatureSource()));
 		out.put("calling_convention", f.getCallingConventionName());
 		out.put("return_type", f.getReturnType().getDisplayName());
@@ -306,9 +379,9 @@ public final class FunctionTools {
 				out.put("source_location", e.getSourceFile().getPath() + ":" + e.getLineNumber());
 			}
 		}
-		out.put("callers", related(f.getCallingFunctions(TaskMonitor.DUMMY)));
-		out.put("callees", related(f.getCalledFunctions(TaskMonitor.DUMMY)));
-		return ToolResult.json(out);
+		out.put("callers", related(f.getCallingFunctions(TaskMonitor.DUMMY), maxRelated));
+		out.put("callees", related(f.getCalledFunctions(TaskMonitor.DUMMY), maxRelated));
+		return out;
 	}
 
 	private static Map<String, Object> variable(Variable v) {
@@ -320,33 +393,118 @@ public final class FunctionTools {
 		return m;
 	}
 
-	private static Map<String, Object> related(Set<Function> fs) {
+	private static Map<String, Object> related(Set<Function> fs, int limit) {
 		List<Function> sorted = new ArrayList<>(fs);
 		sorted.sort(Comparator.comparing(Function::getEntryPoint));
 		Map<String, Object> m = new LinkedHashMap<>();
 		m.put("count", sorted.size());
-		m.put("functions", sorted.stream().limit(RELATED_LIMIT).map(Fmt::funcRef).toList());
+		m.put("functions", sorted.stream().limit(limit).map(Fmt::funcRef).toList());
 		return m;
 	}
 
 	// -------------------------------------------------------------------------------------------
 	// decompile
 
-	private static ToolResult decompile(GhidraContext ctx, Program p, ToolArgs args) {
+	private static ToolResult decompile(GhidraContext ctx, Program p, ToolArgs args)
+			throws InterruptedException {
+		if (args.isBatch()) {
+			return decompileBatch(ctx, p, args);
+		}
 		Function f = Targets.resolveFunction(p, args.requireString("target"));
 		Decompiled d =
 			ctx.decompilers().decompile(f, Math.clamp(args.integer("timeout_seconds", 60), 5, 600));
 		boolean withAddresses = args.bool("with_addresses", false);
 		int maxLines = Math.clamp(args.integer("max_lines", DEFAULT_DECOMPILE_LINES), 10, 5000);
 		int start = Page.decode(args.string("cursor", null));
-		List<String> lines = d.lines();
-		if (start > lines.size()) {
+		if (start > d.lines().size()) {
 			throw new ToolException(
 				"Cursor is past the end of the output; start again without a cursor.");
 		}
-		int end = Math.min(lines.size(), start + maxLines);
-
 		StringBuilder sb = new StringBuilder();
+		int end = render(sb, f, d, start, maxLines, withAddresses);
+		if (end < d.lines().size()) {
+			sb.append("// next_cursor: ").append(end).append('\n');
+		}
+		return ToolResult.text(sb.toString());
+	}
+
+	/**
+	 * Decompiles several functions, two at a time (the decompilers a program has), and returns
+	 * the first lines of each. Stops starting new ones when the time or size budget is used up,
+	 * and lists those at the end, so the caller can ask for them again.
+	 */
+	private static ToolResult decompileBatch(GhidraContext ctx, Program p, ToolArgs args)
+			throws InterruptedException {
+		if (args.has("cursor")) {
+			throw new ToolException("cursor works with a single 'target' only. Decompile that " +
+				"function on its own to read further.");
+		}
+		List<String> targets = args.targets(MAX_BATCH);
+		int timeout = Math.clamp(args.integer("timeout_seconds", BATCH_TIMEOUT_SECONDS), 5, 600);
+		boolean withAddresses = args.bool("with_addresses", false);
+		int maxLines = Math.clamp(args.integer("max_lines", BATCH_DECOMPILE_LINES), 1, 5000);
+		String[] parts = new String[targets.size()];
+		long deadline = System.currentTimeMillis() + BATCH_TIME_BUDGET_MILLIS;
+		AtomicInteger next = new AtomicInteger();
+		Runnable worker = () -> {
+			for (int i; (i = next.getAndIncrement()) < parts.length;) {
+				if (System.currentTimeMillis() > deadline) {
+					continue; // left null: not included
+				}
+				String t = targets.get(i);
+				try {
+					Function f = Targets.resolveFunction(p, t);
+					StringBuilder sb = new StringBuilder();
+					render(sb, f, ctx.decompilers().decompile(f, timeout), 0, maxLines,
+						withAddresses);
+					parts[i] = sb.toString();
+				}
+				catch (ToolException e) {
+					parts[i] = "// " + t + ": " + e.getMessage() + "\n";
+				}
+				catch (RuntimeException e) {
+					parts[i] = "// " + t + ": internal error: " + e + "\n";
+				}
+			}
+		};
+		List<Thread> threads = new ArrayList<>();
+		for (int w = 0; w < Math.min(BATCH_WORKERS, parts.length); w++) {
+			Thread th = new Thread(worker, "BangerMCP-decompile");
+			th.setDaemon(true);
+			th.start();
+			threads.add(th);
+		}
+		for (Thread th : threads) {
+			th.join();
+		}
+
+		StringBuilder out = new StringBuilder();
+		List<String> notIncluded = new ArrayList<>();
+		for (int i = 0; i < parts.length; i++) {
+			String part = parts[i];
+			if (part == null || !notIncluded.isEmpty() ||
+				(out.length() + part.length() > Page.MAX_PAGE_CHARS && out.length() > 0)) {
+				notIncluded.add(targets.get(i));
+				continue;
+			}
+			out.append(part).append('\n');
+		}
+		if (!notIncluded.isEmpty()) {
+			out.append("// Not included (time or size limit of one call); call again with " +
+				"targets: ").append(GSON.toJson(notIncluded)).append('\n');
+		}
+		return ToolResult.text(out.toString());
+	}
+
+	/**
+	 * Appends a header and lines [start, start + maxLines) of a decompilation.
+	 *
+	 * @return the index after the last line written
+	 */
+	private static int render(StringBuilder sb, Function f, Decompiled d, int start,
+			int maxLines, boolean withAddresses) {
+		List<String> lines = d.lines();
+		int end = Math.min(lines.size(), start + maxLines);
 		sb.append("// ").append(Fmt.qualified(f)).append(" @ ").append(Fmt.addr(f.getEntryPoint()));
 		if (start > 0 || end < lines.size()) {
 			sb.append("  (lines ")
@@ -366,10 +524,7 @@ public final class FunctionTools {
 			}
 			sb.append(lines.get(i)).append('\n');
 		}
-		if (end < lines.size()) {
-			sb.append("// next_cursor: ").append(end).append('\n');
-		}
-		return ToolResult.text(sb.toString());
+		return end;
 	}
 
 	// -------------------------------------------------------------------------------------------
