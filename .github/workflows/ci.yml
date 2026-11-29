@@ -64,13 +64,9 @@ jobs:
           sh test-fixtures/symbols/build-dwarf.sh
           test -f test-fixtures/symbols/fixture_dwarf_x86
 
-      # Fails on unformatted code; fix locally with gradlew spotlessApply. Runs first because it
-      # takes seconds and the tests take minutes.
-      - name: Check formatting
-        run: bash ./gradlew --no-daemon spotlessCheck
-
-      - name: Test and package
-        run: bash ./gradlew --no-daemon test buildExtension
+      # spotlessCheck first: it fails on unformatted code in seconds (fix with spotlessApply).
+      - name: Check formatting, test and package
+        run: bash ./gradlew --no-daemon spotlessCheck test buildExtension
 
       - name: Install smoke test
         run: |
@@ -78,7 +74,7 @@ jobs:
             test-fixtures/symbols/fixture_dwarf test-fixtures/symbols/fixture_dwarf_v2
 
       - name: Test reports
-        if: always()
+        if: failure()
         uses: actions/upload-artifact@v7
         with:
           name: test-reports-ghidra-${{ matrix.ghidra }}
@@ -146,7 +142,7 @@ jobs:
           bash ci/smoke-test.sh "$(cygpath -u "$GHIDRA_INSTALL_DIR")" dist/*.zip "$f/fixture.exe" "$f/fixture_v2.exe"
 
       - name: Test reports
-        if: always()
+        if: failure()
         uses: actions/upload-artifact@v7
         with:
           name: test-reports-windows

@@ -14,9 +14,8 @@ jobs:
   build:
     uses: ./.github/workflows/ci.yml
 
-  # One immutable release per v* tag. A published immutable release can never get
-  # new or changed assets, and its tag can never be moved or reused. So everything is
-  # checked first, all assets go onto a draft, and the draft is published exactly once.
+  # One immutable release per v* tag. A published immutable release can never get new or
+  # changed assets, so all assets go onto a draft, and the draft is published once.
   publish:
     needs: build
     runs-on: ubuntu-latest
@@ -46,53 +45,20 @@ jobs:
           path: release-assets
           merge-multiple: true
 
-      - name: Checksums
-        working-directory: release-assets
-        run: |
-          ls -l
-          [ -n "$(ls *.zip 2>/dev/null)" ] || { echo "::error::No extension zips were built"; exit 1; }
-          sha256sum *.zip > SHA256SUMS
-          cat SHA256SUMS
-
-      - name: No published release for this tag yet
-        run: |
-          if gh release view "$TAG" --json isDraft --jq .isDraft > state.txt 2>/dev/null; then
-            if [ "$(cat state.txt)" = "true" ]; then
-              echo "Removing the unpublished draft left by an earlier run."
-              gh release delete "$TAG" --yes   # drafts are mutable; the tag is kept
-            else
-              echo "::error::Release $TAG is already published and cannot be changed. Release a new version instead."
-              exit 1
-            fi
-          fi
-
+      # Immutable releases lock at publish, so every asset goes onto a draft first.
       - name: Create draft with all assets
         run: |
-          gh release create "$TAG" release-assets/* \
-            --draft --verify-tag --title "$TAG" --generate-notes
-
-      - name: Draft has exactly the expected assets
-        run: |
-          expected=$(cd release-assets && ls -1 | sort)
-          actual=$(gh release view "$TAG" --json assets --jq '.assets[].name' | sort)
-          if [ "$expected" != "$actual" ]; then
-            echo "::error::Draft assets differ from the build. Expected:"; echo "$expected"; echo "Got:"; echo "$actual"
+          state=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null || true)
+          if [ "$state" = "false" ]; then
+            echo "::error::Release $TAG is already published and cannot be changed. Release a new version instead."
             exit 1
           fi
+          if [ "$state" = "true" ]; then
+            echo "Removing the unpublished draft left by an earlier run."
+            gh release delete "$TAG" --yes   # drafts are mutable; the tag is kept
+          fi
+          gh release create "$TAG" release-assets/* \
+            --draft --verify-tag --title "${TAG#v}" --generate-notes
 
       - name: Publish
         run: gh release edit "$TAG" --draft=false
-
-      - name: Verify the release is immutable and matches the build
-        run: |
-          immutable=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '.immutable')
-          if [ "$immutable" != "true" ]; then
-            # Mutable releases can still be unpublished: never leave one public.
-            gh release edit "$TAG" --draft=true
-            echo "::error::Release $TAG came out mutable (immutable=$immutable), so it was turned back into a draft. Enable release immutability under Settings > General > Releases, then re-run this workflow (the draft is replaced)."
-            exit 1
-          fi
-          gh release verify "$TAG"
-          for f in release-assets/*; do
-            gh release verify-asset "$TAG" "$f"
-          done

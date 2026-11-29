@@ -104,10 +104,37 @@ tasks.named('buildExtension', Zip) {
 	exclude '**/*-thin.jar'
 	// Repository files that are not part of the installed extension. Patterns are matched against
 	// source paths (relative to the project directory), not paths inside the zip.
+	// ghidra/: CI unpacks Ghidra into the checkout, and Ghidra's task zips the whole project
+	// directory, so without this every release zip would carry a 550 MB copy of Ghidra.
 	exclude 'PLAN*.md', 'CONTRIBUTING.md', 'gradle.properties', 'gradle/**', '.gitignore', '.git/**',
-		'.github/**', '.editorconfig', 'ci/**', 'config/**', 'test-fixtures/**'
+		'.github/**', '.editorconfig', 'ci/**', 'config/**', 'test-fixtures/**', 'ghidra/**'
 	from(shadowExtensionJar) {
 		into "${project.name}/lib"
+	}
+	// Anything else in the project directory would end up in the zip too, so check the result
+	// against what an installed extension needs instead of trusting the exclude list.
+	// Plain Strings: a GString never equals the String entry names.
+	String root = project.name + '/'
+	List<String> allowed = ['', 'extension.properties', 'LICENSE', 'Module.manifest',
+		'README.md', 'ghidra_scripts/', 'lib/', "lib/${project.name}.jar",
+		"lib/${project.name}-src.zip"].collect { (root + it).toString() }
+	doLast {
+		def zip = new java.util.zip.ZipFile(archiveFile.get().asFile)
+		try {
+			def unexpected = zip.entries().collect { it.name }.findAll { name ->
+				!allowed.contains(name) &&
+					!(name.startsWith(root + 'ghidra_scripts/') && name.endsWith('.java'))
+			}
+			if (unexpected) {
+				throw new GradleException("${archiveFile.get().asFile.name} contains files " +
+					"that are not part of the extension (exclude them in build.gradle):\n  " +
+					unexpected.take(20).join('\n  ') +
+					(unexpected.size() > 20 ? "\n  ... ${unexpected.size() - 20} more" : ''))
+			}
+		}
+		finally {
+			zip.close()
+		}
 	}
 }
 

@@ -51,6 +51,6 @@ Releases are [immutable](https://docs.github.com/en/code-security/concepts/suppl
 1. Set `extVersion` in `gradle.properties`, for example `0.1.0`.
 2. Commit and push the tag `v0.1.0`. **It must match `extVersion`**: a wrong immutable tag can't be fixed.
 
-The workflow publishes one release with `SHA256SUMS`, then verifies that it came out immutable. If it didn't (the setting was off), it turns the release back into a draft and fails. Turn the setting on and re-run.
+The workflow attaches the zips to a draft and publishes it once.
 
 Anyone can verify a download with `gh release verify-asset v0.1.0 BangerGhidraMCP-0.1.0-ghidra_12.2.zip`.
