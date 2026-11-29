@@ -2,6 +2,7 @@ package banger.mcp.it;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -48,5 +49,17 @@ class PluginDescriptionIT {
 		// Ghidra already ran it during the fixture's (headless) startup; run it again anyway.
 		new BangerMcpInitializer().run();
 		assertFalse(McpServerManager.get().isRunning(), "headless Ghidra started a server");
+	}
+
+	/**
+	 * At GUI startup the server waits for the project window. AppInfo throws instead of
+	 * returning null until that window exists, and an uncaught throw pops up an error dialog.
+	 * There is never a project window headless, so this is the same moment.
+	 */
+	@Test
+	void noProjectWindowYetIsNotAnError() throws Exception {
+		assumeTrue(GhidraFixture.anyAvailable(), "no fixture built");
+		GhidraFixture.get();
+		assertNull(McpServerManager.frontEndTool());
 	}
 }

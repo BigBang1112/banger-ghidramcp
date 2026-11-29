@@ -19,6 +19,7 @@ import ghidra.framework.model.Project;
 import ghidra.framework.model.ProjectListener;
 import ghidra.util.Msg;
 import ghidra.util.Swing;
+import ghidra.util.exception.AssertException;
 
 /**
  * Owns the one MCP server of this Ghidra instance. The server runs while at least one client
@@ -147,7 +148,7 @@ public final class McpServerManager implements ToolPolicy {
 		Thread t = new Thread(() -> {
 			try {
 				FrontEndTool frontEnd;
-				while ((frontEnd = AppInfo.getFrontEndTool()) == null) {
+				while ((frontEnd = frontEndTool()) == null) {
 					Thread.sleep(500);
 				}
 				FrontEndTool fe = frontEnd;
@@ -156,9 +157,24 @@ public final class McpServerManager implements ToolPolicy {
 			catch (InterruptedException e) {
 				Thread.currentThread().interrupt();
 			}
+			catch (RuntimeException e) {
+				// Ghidra shows uncaught exceptions as an error dialog. Without the listener the
+				// resolvers still notice a project switch on their next lookup.
+				Msg.warn(this, "BangerMCP: not watching project switches", e);
+			}
 		}, "BangerMCP-watch-projects");
 		t.setDaemon(true);
 		t.start();
+	}
+
+	/** The project window, or null while Ghidra is still starting it (or headless). */
+	public static FrontEndTool frontEndTool() {
+		try {
+			return AppInfo.getFrontEndTool();
+		}
+		catch (AssertException e) {
+			return null; // AppInfo throws instead of returning null until the window exists
+		}
 	}
 
 	/** Registers a client (Ghidra itself, or a plugin instance); starts the server for the first. */
