@@ -41,16 +41,14 @@ The two fixture flavors cover different things:
 ## CI
 
 - [ci.yml](.github/workflows/ci.yml) runs on pushes to `main` and on pull requests, with read-only permissions. It builds, tests and smoke-tests on Ubuntu for each supported Ghidra, and on Windows with the MSVC fixtures.
-- [release.yml](.github/workflows/release.yml) runs on `v*` tags. It reruns all of CI, then publishes exactly the zips that passed.
+- [release.yml](.github/workflows/release.yml) runs on `v*` tags or by hand. It reruns all of CI, then publishes exactly the zips that passed.
 - [ghidra-watch.yml](.github/workflows/ghidra-watch.yml) opens an issue each week when a newer Ghidra is out, since extensions must match it exactly.
 
 ## Releasing
 
 Releases are [immutable](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases): once published, assets can't change and the tag can never be reused. So first turn on **Settings → General → Releases → Enable release immutability** (once per repository).
 
-1. Set `extVersion` in `gradle.properties`, for example `0.1.1`.
-2. Commit and push the tag `v0.1.1`. **It must match `extVersion`**: a wrong immutable tag can't be fixed.
-
-The workflow attaches the zips to a draft and publishes it once.
+1. Set `extVersion` in `gradle.properties`, for example `0.1.1`, and push the commit.
+2. Run **Actions → release → Run workflow** on that branch. Once CI passes, it creates the tag `v0.1.1` on that commit and publishes the release.
 
 Anyone can verify a download with `gh release verify-asset v0.1.1 BangerGhidraMCP-0.1.1-ghidra_12.2.zip`.

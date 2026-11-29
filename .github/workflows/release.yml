@@ -1,11 +1,15 @@
 name: release
 
-# Pushing a v* tag builds and tests everything (the full ci.yml), then publishes one
-# immutable GitHub release with all the zips. See "Releasing" in CONTRIBUTING.md for the one-time
-# repository setup.
+# Builds and tests everything (the full ci.yml), then publishes one immutable GitHub release
+# with all the zips. Start it either way:
+# - push a v* tag that matches extVersion in gradle.properties, or
+# - run this workflow (Actions > release > Run workflow) on a branch: it reads extVersion and
+#   creates the tag v<extVersion> on that commit once CI has passed.
+# See "Releasing" in CONTRIBUTING.md for the one-time repository setup.
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -22,21 +26,48 @@ jobs:
     permissions:
       contents: write
     concurrency:
-      group: release-${{ github.ref_name }}
+      group: release
       cancel-in-progress: false
     env:
       GH_TOKEN: ${{ github.token }}
-      TAG: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@v7
 
-      - name: Tag must match the extension version
+      - name: Tag from the extension version
         run: |
           version=$(sed -n 's/^extVersion=//p' gradle.properties | tr -d '\r')
-          if [ "$TAG" != "v$version" ]; then
-            echo "::error::Tag $TAG does not match extVersion=$version in gradle.properties. Immutable release tags cannot be reused, so fix the version and tag v$version instead."
+          if [ -z "$version" ]; then
+            echo "::error::No extVersion in gradle.properties."
             exit 1
           fi
+          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match extVersion=$version in gradle.properties. Immutable release tags cannot be reused, so fix the version and tag v$version instead."
+            exit 1
+          fi
+          echo "TAG=v$version" >> "$GITHUB_ENV"
+
+      # A tag created with GITHUB_TOKEN does not trigger workflows, so this run does not
+      # start a second one through the tag push trigger.
+      - name: Create the tag
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          # On a 404, gh api prints the error body to stdout: test the exit status, not the output.
+          if ! ref=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" \
+            --jq '.object.type + " " + .object.sha' 2>/dev/null); then
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" \
+              -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" > /dev/null
+            echo "Created $TAG at $GITHUB_SHA."
+            exit 0
+          fi
+          read -r type sha <<< "$ref"
+          if [ "$type" = "tag" ]; then  # annotated tag: the commit it points at
+            sha=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$sha" --jq .object.sha)
+          fi
+          if [ "$sha" != "$GITHUB_SHA" ]; then
+            echo "::error::Tag $TAG already exists on $sha, not on this commit ($GITHUB_SHA). Tags are never moved: bump extVersion to release this commit."
+            exit 1
+          fi
+          echo "$TAG already points at this commit."
 
       - name: Collect assets
         uses: actions/download-artifact@v8
