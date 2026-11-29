@@ -95,20 +95,34 @@ abstract class VtPipelineChecks {
 		Program a = session().context.programs().resolve(v1());
 		Program b = session().context.programs().resolve(v2());
 		Map<String, String> truth = truth(a, b);
-		Map<String, String> inverse = new HashMap<>();
-		truth.forEach((k, v) -> inverse.put(v, k));
+		JsonArray accepted = acceptedFunctions(sessionName());
+		assertPreciseAndComplete("pipeline", accepted, truth);
+		assertEquals(fn(b, "fixture::choose_color"), truth.get(fn(a, "fixture::pick_color")));
+		assertTrue(accepted.toString().contains("fixture::choose_color"), "rename found");
+	}
 
+	/** Every unique accepted function match of a session. */
+	private JsonArray acceptedFunctions(String session) {
 		JsonArray accepted = new JsonArray();
 		String cursor = "0";
 		while (cursor != null) {
-			JsonObject page =
-				obj("vt_matches", Map.of("session", sessionName(), "status", "accepted",
-					"type", "function", "unique", true, "limit", 1000, "cursor", cursor));
+			JsonObject page = obj("vt_matches", Map.of("session", session, "status", "accepted",
+				"type", "function", "unique", true, "limit", 1000, "cursor", cursor));
 			accepted.addAll(page.getAsJsonArray("matches"));
 			cursor =
 				page.get("next_cursor").isJsonNull() ? null : page.get("next_cursor").getAsString();
 		}
-		int total = accepted.size();
+		return accepted;
+	}
+
+	/**
+	 * No accepted match contradicts {@code truth} (source address -> destination address), and
+	 * at least 95% of the truth pairs were accepted.
+	 */
+	private void assertPreciseAndComplete(String label, JsonArray accepted,
+			Map<String, String> truth) {
+		Map<String, String> inverse = new HashMap<>();
+		truth.forEach((k, v) -> inverse.put(v, k));
 		int correct = 0;
 		List<String> wrong = new ArrayList<>();
 		for (JsonElement e : accepted) {
@@ -121,13 +135,11 @@ abstract class VtPipelineChecks {
 			}
 		}
 		double recall = (double) correct / truth.size();
-		System.out.println(prefix() + " pipeline: truth=" + truth.size() + " accepted=" + total +
-			" correct=" + correct +
-			" wrong=" + wrong.size() + " recall=" + recall);
+		System.out.println(prefix() + " " + label + ": truth=" + truth.size() + " accepted=" +
+			accepted.size() + " correct=" + correct + " wrong=" + wrong.size() + " recall=" +
+			recall);
 		assertTrue(wrong.isEmpty(), "wrong matches accepted: " + wrong);
 		assertTrue(recall >= 0.95, "recall " + recall + " (" + correct + "/" + truth.size() + ")");
-		assertEquals(fn(b, "fixture::choose_color"), truth.get(fn(a, "fixture::pick_color")));
-		assertTrue(accepted.toString().contains("fixture::choose_color"), "rename found");
 	}
 
 	@Test
@@ -278,6 +290,43 @@ abstract class VtPipelineChecks {
 			Map.of("session", sessionName(), "query", "choose_color", "status", "accepted",
 				"type", "function")).getAsJsonArray("matches");
 		return rows.get(0).getAsJsonObject().get("match").getAsString();
+	}
+
+	/**
+	 * Backwards: the newer build is the source, e.g. to carry names into an older build. The
+	 * same pairs must come out, the other way round, and the report must not call the source
+	 * the old build.
+	 */
+	@Test
+	@Order(8)
+	void pipelineRunsBackwardsFromTheNewerBuild() {
+		String name = prefix() + "_backwards";
+		JsonObject job = obj("vt_run_pipeline", Map.of("source", v2(), "destination", v1(),
+			"name", name, "wait_seconds", 60));
+		if (!"done".equals(job.get("state").getAsString())) {
+			job = obj("job_status",
+				Map.of("job_id", job.get("job_id").getAsString(), "wait_seconds", 60));
+		}
+		assertEquals("done", job.get("state").getAsString(), job.toString());
+
+		Program a = session().context.programs().resolve(v1());
+		Program b = session().context.programs().resolve(v2());
+		Map<String, String> truth = new HashMap<>();
+		truth(a, b).forEach((older, newer) -> truth.put(newer, older));
+		JsonArray accepted = acceptedFunctions(name);
+		assertPreciseAndComplete("backwards pipeline", accepted, truth);
+		String rename = fn(b, "fixture::choose_color") + "->" + fn(a, "fixture::pick_color");
+		assertTrue(accepted.toString().contains(rename), "rename found backwards: " + rename);
+
+		// validate_packet exists only in v2, which is the source here.
+		String md = session().call("vt_diff_report", Map.of("session", name, "wait_seconds", 60));
+		String heading = "## Only in the source (/" + v2() + ")";
+		int at = md.indexOf(heading);
+		assertTrue(at >= 0, "no '" + heading + "' in:\n" + md);
+		int end = md.indexOf("\n## ", at + heading.length());
+		String section = md.substring(at, end < 0 ? md.length() : end);
+		assertTrue(section.contains("fixture::validate_packet"), section);
+		assertTrue(!md.contains("new build") && !md.contains("old build"), md);
 	}
 
 	private static JsonObject rowFor(JsonArray rows, String name) {

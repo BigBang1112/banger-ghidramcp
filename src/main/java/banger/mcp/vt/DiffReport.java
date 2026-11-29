@@ -202,7 +202,7 @@ public final class DiffReport {
 		}
 		else {
 			sb.append(
-				"| Matched | Identical | Relocated only | Codegen only | Changed | Signature changed | Renamed | Only in old | Only in new |\n");
+				"| Matched | Identical | Relocated only | Codegen only | Changed | Signature changed | Renamed | Only in source | Only in destination |\n");
 			sb.append("|---|---|---|---|---|---|---|---|---|\n");
 			sb.append("| ")
 					.append(s.get("matched"))
@@ -257,8 +257,11 @@ public final class DiffReport {
 			}
 			sb.append('\n');
 		}
-		list(sb, "Only in the new build", (List<Map<String, Object>>) r.get("only_in_destination"));
-		list(sb, "Only in the old build", (List<Map<String, Object>>) r.get("only_in_source"));
+		// Neutral wording: the source may be the newer build (tracking backwards).
+		list(sb, "Only in the destination (" + r.get("destination") + ")",
+			(List<Map<String, Object>>) r.get("only_in_destination"));
+		list(sb, "Only in the source (" + r.get("source") + ")",
+			(List<Map<String, Object>>) r.get("only_in_source"));
 		List<Map<String, Object>> renamed = (List<Map<String, Object>>) r.get("renamed");
 		if (!renamed.isEmpty()) {
 			sb.append("## Renamed\n\n");
