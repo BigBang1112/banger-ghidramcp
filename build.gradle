@@ -138,6 +138,32 @@ tasks.named('buildExtension', Zip) {
 	}
 }
 
+// createdOn in extension.properties (the Extensions dialog's "Created On"): when this version
+// was made, i.e. the date of the commit being built, in the M/d/yy style of Ghidra's own
+// extensions. The same commit always gives the same date, whoever builds it and when. Ghidra's
+// task only fills in the name and version tokens, so this one is filled here.
+tasks.named('buildExtension', Zip) {
+	String createdOn = createdOnFromGit()
+	inputs.property('createdOn', createdOn)
+	// filesMatching tests the source path, not the path in the zip.
+	filesMatching('extension.properties') {
+		filter(org.apache.tools.ant.filters.ReplaceTokens, tokens: [extcreatedon: createdOn])
+	}
+}
+
+String createdOnFromGit() {
+	try {
+		// Committer date: a rebased or cherry-picked commit gets the day it was committed.
+		return providers.exec {
+			commandLine 'git', 'log', '-1', '--format=%cd', '--date=format:%m/%d/%y', 'HEAD'
+		}.standardOutput.asText.get().trim()
+	}
+	catch (Exception e) {
+		logger.warn("createdOn left empty: no git history here (${e.message})")
+		return ''
+	}
+}
+
 tasks.named('processResources', ProcessResources) {
 	def props = [version: project.extVersion, ghidraVersion: project.ghidra_version]
 	inputs.properties(props)
