@@ -13,6 +13,7 @@ import ghidra.program.model.data.DataUtilities.ClearDataMode;
 import ghidra.program.model.data.FunctionDefinitionDataType;
 import ghidra.program.model.data.ParameterDefinition;
 import ghidra.program.model.data.ParameterDefinitionImpl;
+import ghidra.program.model.data.Undefined;
 import ghidra.program.model.listing.Data;
 import ghidra.program.model.listing.Function;
 import ghidra.program.model.listing.Program;
@@ -67,14 +68,30 @@ public final class CrossArchMarkup {
 		}
 	}
 
-	/** Applies the source data's type, ported, where the destination has no conflicting data. */
-	public void dataType(VTAssociation a) throws Exception {
+	/**
+	 * Applies the source data's type, ported. Returns false when there is nothing to apply: the
+	 * source type is only undefined bytes, or the destination already has the ported type (an
+	 * 8-byte pointer and a 4-byte pointer differ to Ghidra's markup, but not after porting).
+	 * Data already defined at the destination address is replaced; other defined data in the way
+	 * is not cleared, and the call fails.
+	 */
+	public boolean dataType(VTAssociation a) throws Exception {
 		Data sd = src.getListing().getDataAt(a.getSourceAddress());
 		if (sd == null) {
 			throw new IllegalStateException("no data at the source address");
 		}
+		if (Undefined.isUndefined(sd.getDataType())) {
+			return false; // undefinedN says nothing the destination does not already know
+		}
 		DataType t = porter.portType(sd.getDataType());
+		Data existing = dst.getListing().getDataAt(a.getDestinationAddress());
+		if (existing != null && existing.isDefined() && existing.getDataType().isEquivalent(t)) {
+			return false;
+		}
 		DataUtilities.createData(dst, a.getDestinationAddress(), t, -1,
-			ClearDataMode.CLEAR_ALL_UNDEFINED_CONFLICT_DATA);
+			existing != null && existing.isDefined()
+					? ClearDataMode.CLEAR_SINGLE_DATA
+					: ClearDataMode.CLEAR_ALL_UNDEFINED_CONFLICT_DATA);
+		return true;
 	}
 }

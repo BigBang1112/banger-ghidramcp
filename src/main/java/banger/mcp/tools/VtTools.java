@@ -1048,8 +1048,9 @@ public final class VtTools {
 							if (t == FunctionSignatureMarkupType.INSTANCE) {
 								cross.signature(a);
 							}
-							else {
-								cross.dataType(a);
+							else if (!cross.dataType(a)) {
+								counts[1]++; // same type once ported, or nothing to apply
+								continue;
 							}
 							applied.merge(kindName(t), 1, Integer::sum);
 						}

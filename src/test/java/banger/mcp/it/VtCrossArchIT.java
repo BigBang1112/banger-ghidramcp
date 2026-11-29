@@ -299,6 +299,62 @@ class VtCrossArchIT {
 		assertEquals(12, head.getLength(), "ListHead laid out for 32-bit");
 	}
 
+	@Test
+	@Order(10)
+	void dataTypeMarkupComparesPortedTypes() {
+		// A pointer-sized global, matched 8 bytes -> 4 bytes.
+		JsonObject row = null;
+		for (JsonElement e : all("xa_session", Map.of("type", "data", "status", "accepted"))) {
+			if (e.getAsJsonObject().get("length").getAsString().equals("8/4")) {
+				row = e.getAsJsonObject();
+				break;
+			}
+		}
+		assertTrue(row != null, "no 8/4 data match in xa_session");
+		String match = row.get("match").getAsString();
+		String[] at = match.split("->");
+		Program x64 = program(X64);
+		Program x86 = program(X86);
+		ghidra.program.model.address.Address sa =
+			x64.getAddressFactory().getAddress(at[0]);
+		ghidra.program.model.address.Address da =
+			x86.getAddressFactory().getAddress(at[1]);
+		Map<String, Object> args =
+			Map.of("session", "xa_session", "matches", List.of(match), "markup", "data_type");
+
+		// Both pointers: the same type once ported, so nothing to apply and no problem.
+		put(x64, sa, ghidra.program.model.data.PointerDataType.dataType);
+		put(x86, da, ghidra.program.model.data.PointerDataType.dataType);
+		JsonObject same = obj("vt_apply_markup", args);
+		assertFalse(same.getAsJsonObject("applied").has("data_type"), same.toString());
+		assertEquals(0, same.getAsJsonArray("problems").size(), same.toString());
+
+		// Another defined type at the destination is replaced by the ported pointer.
+		put(x86, da, ghidra.program.model.data.UnsignedIntegerDataType.dataType);
+		JsonObject replaced = obj("vt_apply_markup", args);
+		assertEquals(1, replaced.getAsJsonObject("applied").get("data_type").getAsInt(),
+			replaced.toString());
+		ghidra.program.model.listing.Data d = x86.getListing().getDataAt(da);
+		assertTrue(d.getDataType() instanceof ghidra.program.model.data.Pointer, d.toString());
+		assertEquals(4, d.getLength());
+
+		// An undefined source type says nothing: not applied, not a problem.
+		put(x64, sa, ghidra.program.model.data.Undefined8DataType.dataType);
+		put(x86, da, ghidra.program.model.data.UnsignedIntegerDataType.dataType);
+		JsonObject undefined = obj("vt_apply_markup", args);
+		assertFalse(undefined.getAsJsonObject("applied").has("data_type"), undefined.toString());
+		assertEquals(0, undefined.getAsJsonArray("problems").size(), undefined.toString());
+		assertTrue(x86.getListing().getDataAt(da).getDataType()
+				instanceof ghidra.program.model.data.UnsignedIntegerDataType);
+	}
+
+	private static void put(Program p, ghidra.program.model.address.Address a,
+			ghidra.program.model.data.DataType t) {
+		banger.mcp.ghidra.Writes.run(p, "test data type", () -> ghidra.program.model.data.DataUtilities
+				.createData(p, a, t, -1,
+					ghidra.program.model.data.DataUtilities.ClearDataMode.CLEAR_ALL_CONFLICT_DATA));
+	}
+
 	private static Function function(Program p, String qualified) {
 		for (Function f : p.getFunctionManager().getFunctions(true)) {
 			if (f.getName(true).equals(qualified)) {
