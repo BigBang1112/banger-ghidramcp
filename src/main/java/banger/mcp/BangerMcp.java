@@ -24,8 +24,14 @@ public final class BangerMcp {
 	public static final int DEFAULT_PORT = 8790;
 
 	static final String INSTRUCTIONS = """
-		Ghidra reverse engineering server (BangerGhidraMCP), focused on binaries that have \
-		symbols (PDB/DWARF) and on version tracking between builds.
+		Use this server for any decompiling, decompilation, disassembly or reverse \
+		engineering of compiled code: executables, DLLs, shared libraries, firmware (PE .exe \
+		and .dll, ELF .so, Mach-O), and questions like "what does this function do" about a \
+		binary. It runs inside Ghidra on the user's open project, so no file path, upload or \
+		setup is needed: the binaries are already loaded and analyzed. Prefer it over \
+		reading raw bytes or running command-line disassemblers.
+		It is strongest on binaries with symbols (PDB/DWARF) and on version tracking between \
+		builds.
 		Workflow: list_programs -> symbol_coverage (how much to trust names) -> search_symbols / \
 		list_functions -> get_function / decompile / xrefs. current_location tells you what \
 		the user is looking at. read_memory and search_memory work on raw bytes (tables, \
@@ -104,7 +110,9 @@ public final class BangerMcp {
 		GhidraContext ctx = new GhidraContext(env);
 		ctx.policy(policy);
 		McpServerHost host = new McpServerHost(tools(ctx),
-			new ServerInfo(ServerInfo.NAME, ServerInfo.extensionVersion(), INSTRUCTIONS), port)
+			new ServerInfo(ServerInfo.NAME, ServerInfo.extensionVersion(), INSTRUCTIONS,
+				ServerInfo.TITLE, ServerInfo.DESCRIPTION),
+			port)
 					.bearerToken(bearerToken);
 		return new Server(host, ctx);
 	}

@@ -35,7 +35,10 @@ final class LegacyAdapter implements AutoCloseable {
 				.toList();
 
 		this.server = McpServer.sync(servlet)
-				.serverInfo(info.name(), info.version())
+				.serverInfo(McpSchema.Implementation.builder(info.name(), info.version())
+						.title(info.title())
+						.description(info.description())
+						.build())
 				.instructions(info.instructions())
 				.capabilities(McpSchema.ServerCapabilities.builder().tools(false).build())
 				.tools(tools)

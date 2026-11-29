@@ -29,7 +29,10 @@ final class ModernAdapter implements AutoCloseable {
 	ModernAdapter(ToolRegistry registry, ServerInfo info, String endpoint,
 			ServerHttpHeaderValidator headerValidator) {
 		McpServer server = McpServer.builder()
-				.serverInfo(Implementation.builder(info.name(), info.version()).build())
+				.serverInfo(Implementation.builder(info.name(), info.version())
+						.title(info.title())
+						.description(info.description())
+						.build())
 				.instructions(info.instructions())
 				.feature(ToolsFeature.ofSync(new Repository(registry)))
 				.build();

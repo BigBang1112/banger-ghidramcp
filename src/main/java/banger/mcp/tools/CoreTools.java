@@ -57,9 +57,12 @@ public final class CoreTools {
 			}));
 
 		registry.register(new ToolDef("list_programs", "List programs",
-			"Lists the programs in the active Ghidra project, including ones that are not open. " +
-				"Each entry has the project path (use it as the 'program' argument of other tools), " +
-				"whether it is open, and its language and compiler. Paged.",
+			"Lists the programs (binaries: executables, libraries, firmware) in the user's " +
+				"Ghidra project, including ones that are not open. A good first call for any " +
+				"decompilation or reverse engineering task: they are already loaded, so no file " +
+				"path is needed. Each entry has the project path (use it as the 'program' " +
+				"argument of other tools), whether it is open, and its language and compiler. " +
+				"Paged.",
 			Match.args(Schema.object(), "the project path")
 					.bool("open_only", "Only list programs that are open. Default false.")
 					.paging(100)

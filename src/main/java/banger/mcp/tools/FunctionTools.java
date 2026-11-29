@@ -78,9 +78,10 @@ public final class FunctionTools {
 			ToolDef.Hints.READ_ONLY, args -> listFunctions(ctx.program(args), args)));
 
 		registry.register(new ToolDef("get_function", "Get function",
-			"Details of one function: signature, calling convention, parameters and locals with " +
-				"storage, thunk target, tags, comment, source file:line (when line info exists), " +
-				"and its callers and callees.",
+			"Details of one function in a binary: signature, calling convention, parameters and " +
+				"locals with storage, thunk target, tags, comment, source file:line (when line " +
+				"info exists), and its callers and callees. Pair it with decompile to work out " +
+				"what a function does.",
 			Schema.object()
 					.program()
 					.target("Function to describe (or any address inside it)")
@@ -89,9 +90,12 @@ public final class FunctionTools {
 			args -> getFunction(ctx.program(args), args.requireString("target"))));
 
 		registry.register(new ToolDef("decompile", "Decompile",
-			"Decompiles a function to C. Results are cached until the program changes. Long " +
-				"output is split into pages of lines; pass next_cursor back as 'cursor'. Set " +
-				"with_addresses to prefix each line with the lowest address it maps to.",
+			"Decompiles a function of a binary to C pseudocode with Ghidra's decompiler. The " +
+				"tool for any decompilation, reverse engineering or 'what does this function " +
+				"do' question. Takes a function name or an address; current_location gives the " +
+				"function the user is looking at. Results are cached until the program changes. " +
+				"Long output is split into pages of lines; pass next_cursor back as 'cursor'. " +
+				"Set with_addresses to prefix each line with the lowest address it maps to.",
 			Schema.object()
 					.program()
 					.target("Function to decompile (or any address inside it)")
@@ -104,8 +108,10 @@ public final class FunctionTools {
 			ToolDef.Hints.READ_ONLY, args -> decompile(ctx, ctx.program(args), args)));
 
 		registry.register(new ToolDef("disassemble", "Disassemble",
-			"Disassembly listing with labels and comments. If target is a function, lists its " +
-				"body; otherwise lists 'count' instructions from the address. Paged by cursor.",
+			"Disassembly (assembly / machine code instructions) of a binary, with labels, " +
+				"comments and resolved names. If target is a function, lists its body; otherwise " +
+				"lists 'count' instructions from the address. Paged by cursor. For readable " +
+				"logic, decompile is usually better.",
 			Schema.object()
 					.program()
 					.target("Function or address to disassemble")

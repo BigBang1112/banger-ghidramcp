@@ -36,7 +36,8 @@ public final class ContextTools {
 		registry.register(new ToolDef("current_location", "Current location",
 			"Where the user is in Ghidra right now: program, address, function, the symbol and " +
 				"code unit there, the decompiler token under the cursor, and the current selection. " +
-				"Use it when the user says 'this function' or 'here'.",
+				"Use it when the user says 'this function', 'here', or asks to decompile or " +
+				"explain code without naming it.",
 			Schema.empty(), ToolDef.Hints.READ_ONLY, args -> currentLocation(ctx)));
 
 		registry.register(new ToolDef("goto", "Go to",

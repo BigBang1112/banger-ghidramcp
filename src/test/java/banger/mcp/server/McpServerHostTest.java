@@ -39,7 +39,8 @@ class McpServerHostTest {
 					ToolDef.Hints.READ_ONLY, args -> {
 						throw new ToolException("nope");
 					}));
-		host = new McpServerHost(registry, new ServerInfo("test", "1.0", "test server"), 0);
+		host = new McpServerHost(registry,
+			new ServerInfo("test", "1.0", "test server", "Test title", "Test description"), 0);
 		host.start();
 	}
 
@@ -73,6 +74,25 @@ class McpServerHostTest {
 			assertTrue(err.isError());
 			assertEquals("nope", ((McpSchema.TextContent) err.content().get(0)).text());
 		}
+	}
+
+	/** Clients choose a server for a task from its identity and instructions. */
+	@Test
+	void serverIdentityReachesClients() {
+		var transport = HttpClientStreamableHttpTransport.builder(base())
+				.endpoint(McpServerHost.ENDPOINT)
+				.build();
+		try (var client = io.modelcontextprotocol.client.McpClient.sync(transport).build()) {
+			McpSchema.InitializeResult init = client.initialize();
+			assertEquals("Test title", init.serverInfo().title());
+			assertEquals("Test description", init.serverInfo().description());
+			assertEquals("test server", init.instructions());
+		}
+		// The 2026-07-28 discover result has no server info, only the instructions.
+		var modern = io.modelcontextprotocol.modern.client.McpClient
+				.sync(HttpClientMcpTransport.builder(base() + McpServerHost.ENDPOINT).build())
+				.build();
+		assertEquals("test server", modern.discover().instructions());
 	}
 
 	@Test
