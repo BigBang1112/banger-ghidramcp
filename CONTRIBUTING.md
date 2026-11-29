@@ -1,63 +1,56 @@
 # Contributing
 
-See [Build from source](README.md#build-from-source) for the toolchain and the test fixtures.
+Start with [Build](README.md#build) and [Testing](README.md#testing) in the README.
 
 ## Formatting
 
-Formatting is automatic, so it never has to come up in review.
+Formatting is automatic, so it never comes up in review. CI fails on unformatted code.
 
-```
+```sh
 gradlew spotlessApply   # format everything
-gradlew spotlessCheck   # verify only (CI runs this; it is also part of gradlew check)
+gradlew spotlessCheck   # verify only
 ```
 
-[Spotless](https://github.com/diffplug/spotless) runs the Eclipse JDT formatter with **Ghidra's own profile**, so this code reads like the Ghidra API it calls:
+Spotless runs the Eclipse formatter with **Ghidra's own profile** ([config/eclipse](config/eclipse)), so the code reads like the Ghidra API it calls: tabs, 100 columns, `else`/`catch` on a new line. It leaves comments and string literals alone, so wrap those yourself at 100 columns.
 
-- Tabs for indentation (shown 4 wide), lines up to 100 columns.
-- Wrapped lines continue two tabs in. Binary operators such as `+` and `&&` end the line; they don't start the next one.
-- `else`, `catch` and `finally` go on a new line after the closing `}`.
-- Imports: static first, then `java`, `javax`, `org`, `com`, then everything else, each group sorted. No wildcards and no unused imports.
+To format the same way in your editor, point it at [GhidraEclipseFormatter.xml](config/eclipse/GhidraEclipseFormatter.xml): Eclipse imports it directly, IntelliJ through the *Eclipse Code Formatter* plugin, and VS Code through `java.format.settings.url`.
 
-The profile is [config/eclipse/GhidraEclipseFormatter.xml](config/eclipse/GhidraEclipseFormatter.xml), copied unchanged from Ghidra 12.2's `support/eclipse`. It is a copy because the profile changes between Ghidra releases, and CI builds against two of them. The few local deviations are in [banger-overrides.properties](config/eclipse/banger-overrides.properties). Today that is only one: text blocks keep the indentation you give them.
+## Conventions
 
-The profile leaves comments alone. Wrap comments and Javadoc yourself at 100 columns. Long string literals are never split for you either: break them with `+`.
+The formatter can't enforce these, but the code follows them:
 
-**IDE setup.** Eclipse: import the profile under *Java → Code Style → Formatter*. IntelliJ: install *Eclipse Code Formatter* (or *Adapter for Eclipse Code Formatter*) and point it at the same file. VS Code (Java extension): set `"java.format.settings.url": "config/eclipse/GhidraEclipseFormatter.xml"`. [.editorconfig](.editorconfig) covers the basics in any editor. Whatever your editor does, `spotlessApply` has the final say.
+- Tool groups and helpers are `final` classes with static methods. Use records for data, and keep visibility package-private unless another package needs it.
+- Errors the client sees are `ToolException`s that say what to do next (which argument, which setting), not "invalid input".
+- Modify programs only through `Writes`, so each edit is one `MCP: …` undo step and rolls back on failure.
+- Never block the Swing thread, check `monitor.checkCancelled()` in long loops, and restore the interrupt flag after catching `InterruptedException`.
+- Use `toLowerCase(Locale.ROOT)`, never the no-argument form, and log through `Msg` or log4j, not `System.out`.
+- Don't use `var`, and don't swallow an exception without a comment saying why.
+- MCP tool and argument names are `snake_case`.
+- Javadoc public types and say *why* in comments, especially around Ghidra workarounds.
+- Unit tests (`*Test`) need no program. Integration tests (`*IT`) run a real headless Ghidra, go through the tool interface (JSON in, JSON out), and skip when their fixture isn't built.
 
-## Coding conventions
+## Tests in more detail
 
-The formatter can't enforce these. They come from Ghidra's conventions and from *Effective Java* (Bloch, 3rd ed.), and the code mostly follows them already. Keep it that way.
+The two fixture flavors cover different things:
 
-### Structure
+- **MSVC + PDB** (`build-msvc.bat`) builds v1 and v2 for x64 plus v1 for x86, and every integration test uses it.
+- **ELF + DWARF** (`build-dwarf.sh`) builds v1 and v2 plus an i386 v1 when the toolchain can. The DWARF, pipeline and cross-architecture tests use it.
 
-- **Small, final, stateless classes.** Tool groups and helpers are `public final class X` with a private constructor and static methods. Prefer composition to inheritance, and make a class extensible only when Ghidra requires it (plugins, correlator factories).
-- **Use records for data.** Use a `record` for an immutable value with several fields (`ToolDef`, `ToolDef.Hints`), not a class with getters, and validate in the compact constructor.
-- **Keep visibility minimal.** Package-private by default; `public` only for what another package uses.
-- **Prefer immutable collections.** Return `List.of(...)` or `.toList()` when callers must not modify the result. Use `LinkedHashMap` for JSON output so the field order is stable.
-- **Use modern Java where it reads better.** Switch expressions (`case X ->`), text blocks for long prose, pattern matching for `instanceof`. Don't use `var` here: the Ghidra types are long, but naming them helps the reader.
+`gradlew test -Pdump` writes tool output to `build/it-ghidra/`. `ci/smoke-test.sh <ghidra-dir> <zip> <v1> <v2>` installs a built zip into a throwaway Ghidra and drives it over HTTP.
 
-### Errors
+## CI
 
-- **Tell the caller what to do.** Throw `ToolException` with a message the MCP client can act on, such as which argument was wrong or which setting to change. Don't just say "invalid input". It reaches the model as a tool error, not a stack trace.
-- **Don't swallow exceptions silently.** When you really do mean to ignore one (cleanup, best-effort close), say so in a comment in the empty `catch`.
-- **Restore the interrupt flag.** After catching `InterruptedException`, call `Thread.currentThread().interrupt()` before throwing or returning.
-- **Catch narrowly** when you can. A broad `catch (Exception e)` belongs at boundaries: the tool dispatcher, background jobs, and cleanup.
+- [ci.yml](.github/workflows/ci.yml) runs on pushes to `main` and on pull requests, with read-only permissions. It builds, tests and smoke-tests on Ubuntu for each supported Ghidra, and on Windows with the MSVC fixtures.
+- [release.yml](.github/workflows/release.yml) runs on `v*` tags. It reruns all of CI, then publishes exactly the zips that passed.
+- [ghidra-watch.yml](.github/workflows/ghidra-watch.yml) opens an issue each week when a newer Ghidra is out, since extensions must match it exactly.
 
-### Ghidra specifics
+## Releasing
 
-- **Modify programs only through `Writes`.** It opens a transaction labelled `MCP: <label>`, so each edit is one undo step the user can see, and it rolls back on failure.
-- **Respect the task monitor.** Long loops over functions, symbols or matches should check `monitor.checkCancelled()`.
-- **Don't block the Swing thread.** UI access goes through `Swing.runNow` / `Swing.runLater`; analysis and decompilation never run on the EDT.
-- **Use Ghidra's logging,** not `System.out` / `printStackTrace` (`Msg` or log4j). `ghidra_scripts` may `println`.
-- **Be locale-safe.** `toLowerCase(Locale.ROOT)` and `toUpperCase(Locale.ROOT)`, never the no-argument forms: Ghidra's launcher forces `en_US`, but a JVM started some other way may not, and in Turkish `"fixed".toUpperCase()` is `FİXED`.
+Releases are [immutable](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases): once published, assets can't change and the tag can never be reused. So first turn on **Settings → General → Releases → Enable release immutability** (once per repository).
 
-### Comments and naming
+1. Set `extVersion` in `gradle.properties`, for example `1.0.0`.
+2. Commit and push the tag `v1.0.0`. **It must match `extVersion`**: a wrong immutable tag can't be fixed.
 
-- **Javadoc every public type** and every non-obvious public method. Say *why* and what the contract is; skip what the signature already says. A one-line `/** ... */` is fine.
-- **Make comments explain decisions,** especially workarounds for Ghidra behavior. See the comments in `build.gradle` for the tone: what happens, and why it has to be this way.
-- **Names:** `UpperCamelCase` types, `lowerCamelCase` members, `UPPER_SNAKE_CASE` constants. MCP tool and argument names are `snake_case` because that is what clients see.
+The workflow publishes one release with `SHA256SUMS`, then verifies that it came out immutable. If it didn't (the setting was off), it turns the release back into a draft and fails. Turn the setting on and re-run.
 
-### Tests
-
-- **Unit tests** (`*Test`) don't need a program. **Integration tests** (`*IT`) run a real headless Ghidra against the fixtures and must skip, not fail, when their fixture isn't built.
-- **Test behavior through the tool interface** (JSON in, JSON out) instead of private helpers, so refactoring doesn't break the tests.
+Anyone can verify a download with `gh release verify-asset v1.0.0 BangerGhidraMCP-1.0.0-ghidra_12.2.zip`.
