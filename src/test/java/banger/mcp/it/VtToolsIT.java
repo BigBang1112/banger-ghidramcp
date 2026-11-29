@@ -4,9 +4,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 
@@ -21,6 +23,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
 import banger.mcp.server.ToolResult;
+import banger.mcp.vt.AcceptedCacheWarmup;
 import banger.mcp.vt.VtSessions;
 import ghidra.feature.vt.api.db.VTSessionDB;
 import ghidra.feature.vt.api.main.VTAssociation;
@@ -306,6 +309,56 @@ class VtToolsIT {
 
 	@Test
 	@Order(7)
+	void manualMatchAfterARollbackDoesNotDeadlock() {
+		VTSessionDB session = s.context.service(VtSessions.class, () -> new VtSessions(s.context))
+				.resolve("it_session");
+		// A rollback (a failed or dry-run MCP write, or one on the destination) invalidates
+		// Ghidra's cache of accepted associations. With accepted matches present, creating
+		// an association then reloaded the cache under the read lock and deadlocked.
+		int tx = session.startTransaction("test: rolled back");
+		session.endTransaction(tx, false);
+		if (AcceptedCacheWarmup.applies()) {
+			assertTrue(AcceptedCacheWarmup.isInvalid(session),
+				"the rollback invalidates the cache");
+		}
+
+		String pair = unassociatedPair(session);
+		JsonObject acc = assertTimeoutPreemptively(Duration.ofSeconds(60),
+			() -> obj("vt_set_status", Map.of("action", "accept", "matches", List.of(pair))));
+		assertEquals(1, acc.get("accepted").getAsInt(), acc.toString());
+		JsonObject clr = assertTimeoutPreemptively(Duration.ofSeconds(60),
+			() -> obj("vt_set_status", Map.of("action", "clear", "matches", List.of(pair))));
+		assertEquals(1, clr.get("cleared").getAsInt(), clr.toString());
+	}
+
+	/** Two functions that no correlator paired and that are in no accepted match. */
+	private static String unassociatedPair(VTSessionDB session) {
+		Program v1 = session.getSourceProgram();
+		Program v2 = session.getDestinationProgram();
+		var mgr = session.getAssociationManager();
+		for (Function sf : v1.getFunctionManager().getFunctions(true)) {
+			if (sf.isThunk() || accepted(mgr.getRelatedAssociationsBySourceAddress(
+				sf.getEntryPoint()))) {
+				continue;
+			}
+			for (Function df : v2.getFunctionManager().getFunctions(true)) {
+				if (df.isThunk() ||
+					accepted(mgr.getRelatedAssociationsByDestinationAddress(df.getEntryPoint())) ||
+					mgr.getAssociation(sf.getEntryPoint(), df.getEntryPoint()) != null) {
+					continue;
+				}
+				return "0x" + sf.getEntryPoint() + "->0x" + df.getEntryPoint();
+			}
+		}
+		throw new AssertionError("no unassociated function pair");
+	}
+
+	private static boolean accepted(java.util.Collection<VTAssociation> associations) {
+		return associations.stream().anyMatch(a -> a.getStatus() == VTAssociationStatus.ACCEPTED);
+	}
+
+	@Test
+	@Order(8)
 	void saveAndReopen() {
 		assertEquals("/it_session", obj("vt_save_session", Map.of()).get("saved").getAsString());
 		JsonObject info = obj("vt_session_info", Map.of("session", "/it_session"));
@@ -313,7 +366,7 @@ class VtToolsIT {
 	}
 
 	@Test
-	@Order(8)
+	@Order(9)
 	void jobsAreListed() {
 		assertTrue(obj("job_status", Map.of()).getAsJsonArray("jobs").size() >= 2);
 		assertTrue(s.callRaw("job_status", Map.of("job_id", "job-999")).isError());

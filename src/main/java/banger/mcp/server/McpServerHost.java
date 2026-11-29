@@ -66,6 +66,7 @@ public final class McpServerHost {
 		if (jetty != null) {
 			return;
 		}
+		quietDependencyLogging();
 		QueuedThreadPool threads = new QueuedThreadPool(32, 2);
 		threads.setName("banger-mcp");
 		threads.setDaemon(true);
@@ -148,6 +149,34 @@ public final class McpServerHost {
 	public synchronized URI endpoint() {
 		int port = boundPort > 0 ? boundPort : requestedPort;
 		return URI.create("http://" + LOOPBACK + ":" + port + ENDPOINT);
+	}
+
+	/**
+	 * Ghidra's log configuration sends everything at DEBUG and above to application.log, and
+	 * only sets levels for its own packages. Jetty and the MCP SDK then log every request at
+	 * DEBUG: about 10 MB a minute while a client is busy. This limits them to INFO unless the
+	 * log configuration names them itself. The logger names come from classes, so they are
+	 * correct whether or not the dependencies are relocated.
+	 */
+	static void quietDependencyLogging() {
+		try {
+			if (!(org.apache.logging.log4j.LogManager.getContext(
+				false) instanceof org.apache.logging.log4j.core.LoggerContext ctx)) {
+				return;
+			}
+			var configured = ctx.getConfiguration().getLoggers().keySet();
+			for (Class<?> c : List.of(Server.class, io.modelcontextprotocol.spec.McpSchema.class)) {
+				String pkg = c.getPackageName(); // org.eclipse.jetty.server, io.modelcontextprotocol.spec
+				String root = pkg.substring(0, pkg.lastIndexOf('.'));
+				if (!configured.contains(root)) {
+					org.apache.logging.log4j.core.config.Configurator.setLevel(root,
+						org.apache.logging.log4j.Level.INFO);
+				}
+			}
+		}
+		catch (LinkageError | RuntimeException e) {
+			LOG.debug("Could not limit dependency logging", e);
+		}
 	}
 
 	private static Throwable rootCause(Throwable t) {

@@ -16,6 +16,8 @@ import java.util.concurrent.locks.ReentrantLock;
 import java.util.regex.Pattern;
 
 import banger.mcp.server.ToolException;
+import banger.mcp.vt.AcceptedCacheWarmup;
+import ghidra.feature.vt.api.db.VTSessionDB;
 import ghidra.framework.model.DomainObject;
 import ghidra.framework.model.TransactionInfo;
 import ghidra.framework.model.TransactionInfo.Status;
@@ -133,6 +135,7 @@ public final class Writes {
 			boolean ok = false;
 			T result;
 			try {
+				warmVersionTracking(obj);
 				result = body.run();
 				ok = true;
 			}
@@ -253,6 +256,19 @@ public final class Writes {
 				if (!done) {
 					unlock(held);
 				}
+			}
+		}
+	}
+
+	/**
+	 * A version tracking session in the transaction group may need its accepted-association
+	 * cache reloaded first, or the write can deadlock inside Ghidra. See
+	 * {@link AcceptedCacheWarmup}.
+	 */
+	private static void warmVersionTracking(DomainObject obj) {
+		for (DomainObject o : group(obj)) {
+			if (o instanceof VTSessionDB session) {
+				AcceptedCacheWarmup.warm(session);
 			}
 		}
 	}
