@@ -239,6 +239,20 @@ class VtToolsIT {
 					.get("name")
 					.getAsString());
 
+		// A selection in slices: one slice holds everything here, so there is no next_first.
+		int accepted = obj("vt_session_info", Map.of()).getAsJsonObject("associations")
+				.get("accepted")
+				.getAsInt();
+		JsonObject sliced =
+			obj("vt_apply_markup", Map.of("markup", "function_name", "first", 0));
+		assertEquals(accepted, sliced.get("selection_total").getAsInt(), sliced.toString());
+		assertEquals(accepted, sliced.get("matches").getAsInt(), sliced.toString());
+		assertFalse(sliced.has("next_first"), sliced.toString());
+		JsonObject past =
+			obj("vt_apply_markup", Map.of("markup", "function_name", "first", accepted + 10));
+		assertEquals(0, past.get("matches").getAsInt(), past.toString());
+		assertTrue(s.callRaw("vt_apply_markup", Map.of("first", -1)).isError());
+
 		// Before the fix, applying the inner label failed and Ghidra stored "Apply Failed" on
 		// it, which it never applies again. Recreate that state: the tool must retry the item.
 		VTSessionDB session = s.context.service(VtSessions.class, () -> new VtSessions(s.context))

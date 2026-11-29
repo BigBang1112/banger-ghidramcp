@@ -1,6 +1,7 @@
 package banger.mcp.vt;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
@@ -46,10 +47,16 @@ import ghidra.program.model.listing.Program;
  * Structures and unions are rebuilt from their defined fields in order (padding and undefined
  * filler are dropped and recomputed); pointers become destination-sized pointers to the ported
  * pointee; arrays, typedefs and function definitions are ported recursively; enums are copied.
- * A source structure whose offsets are not its natural layout (packing pragmas, explicit
- * padding) is ported anyway and flagged. Pointer-sized unknown fields ({@code undefined8} on
- * x86-64) are kept as they are and flagged, since they may be pointers. Must run inside a
- * transaction on the destination.
+ * <p>
+ * A structure whose fields sit where a {@code #pragma pack(N)} puts them is ported with that
+ * packing. A structure with unknown bytes between its fields (a partly recovered class: fields
+ * at 0x0, 0x20, 0xb0...) cannot be re-laid out, because nobody knows what the unknown bytes hold
+ * on the destination. Only the fields before the first gap are ported, the rest is reported,
+ * and the structure is marked partial: its destination size is a lower bound. A container that
+ * embeds a partial structure by value stops after that field for the same reason. Packing the
+ * known fields together instead would invent offsets that look right in the decompiler and are
+ * not. Pointer-sized unknown fields ({@code undefined8} on x86-64) are kept as they are and
+ * flagged, since they may be pointers. Must run inside a transaction on the destination.
  * <p>
  * Without {@code overwrite} nothing in the destination is replaced. A destination type of the
  * same kind is kept and used. A different kind of type at the same path (an enum or typedef
@@ -70,6 +77,8 @@ public final class TypePorter {
 	/** Destination composites created (or cleared) by this run that still need fields. */
 	private final Map<DataType, Composite> shells = new IdentityHashMap<>();
 	private final Set<DataType> filled = new HashSet<>();
+	/** Source composites ported without all their fields or bytes: destination size is a lower bound. */
+	private final Set<DataType> partial = Collections.newSetFromMap(new IdentityHashMap<>());
 	private final List<Map<String, Object>> report = new ArrayList<>();
 	private final List<String> kept = new ArrayList<>();
 	private final List<Map<String, Object>> collisions = new ArrayList<>();
@@ -366,15 +375,25 @@ public final class TypePorter {
 				fill(inner);
 			}
 		}
-		boolean natural = c.isPackingEnabled() || isNaturalLayout(c);
+		List<DataTypeComponent> fields = new ArrayList<>();
+		for (DataTypeComponent comp : c.getDefinedComponents()) {
+			if (!(comp.getDataType() instanceof Undefined && comp.getFieldName() == null)) {
+				fields.add(comp); // undefined filler is dropped and recomputed
+			}
+		}
+		Layout lay = c.isPackingEnabled() ? new Layout(fields.size(), 0, false) : layoutOf(c, fields);
 		List<String> flags = new ArrayList<>();
 		target.setDescription(c.getDescription());
 		target.setPackingEnabled(true);
-		for (DataTypeComponent comp : c.getDefinedComponents()) {
+		if (lay.pack() > 0) {
+			target.setExplicitPackingValue(lay.pack());
+			flags.add("ported with pack(" + lay.pack() + "), which reproduces the source offsets");
+		}
+		int done = 0;
+		String stop = null; // why the fields after `done` were not ported
+		String lowerBound = null; // why the size is a lower bound although every field is here
+		for (DataTypeComponent comp : fields.subList(0, lay.keep())) {
 			DataType t = comp.getDataType();
-			if (t instanceof Undefined && comp.getFieldName() == null) {
-				continue; // filler
-			}
 			if (t instanceof Undefined && t.getLength() == srcPtr && srcPtr != dstPtr) {
 				flags.add(name(comp) + " is a pointer-sized unknown (" + t.getName() +
 					"); it may be a pointer");
@@ -393,15 +412,126 @@ public final class TypePorter {
 			catch (Exception e) {
 				flags.add(name(comp) + " could not be ported: " + e.getMessage());
 			}
+			done++;
+			DataType inner = byValue(t);
+			if (inner != null && partial.contains(inner)) {
+				String why = name(comp) + " embeds " + inner.getName() + ", which was ported partially";
+				if (c instanceof Structure && done < fields.size()) {
+					stop = why + ", so the offsets after it are unknown";
+					break;
+				}
+				lowerBound = why; // the last field, or a union member
+			}
+		}
+		if (stop == null && lay.keep() < fields.size()) {
+			DataTypeComponent gap = fields.get(lay.keep());
+			stop = name(gap) + " is at " + hex(gap.getOffset()) +
+				" on the source, after bytes nobody has defined, so its offset here is unknown";
+		}
+		if (stop == null && lowerBound == null && lay.tail()) {
+			lowerBound = "the source has undefined bytes after its last field (" +
+				hex(c.getLength()) + " bytes in all)";
+		}
+		if (stop != null) {
+			flags.add("only the first " + done + " of " + fields.size() + " fields were ported: " +
+				stop + ". Define the rest from the destination's own evidence.");
+		}
+		else if (lowerBound != null) {
+			flags.add(lowerBound + "; the size here is a lower bound");
+		}
+		if (stop != null || lowerBound != null) {
+			partial.add(source);
 		}
 		if (!c.isPackingEnabled()) {
 			target.setPackingEnabled(false); // freeze the computed offsets, like the source
 		}
-		if (!natural) {
-			flags.add(
-				"the source layout is not its natural layout (packing pragma or explicit padding); check the offsets");
+		Map<String, Object> m = layout(c, target, flags);
+		if (partial.contains(source)) {
+			m.put("partial", true);
+			m.put("fields_not_ported", fields.size() - done);
 		}
-		report.add(layout(c, target, flags));
+		report.add(m);
+	}
+
+	/**
+	 * How many leading fields of a non-packed source structure can be re-laid out, and with
+	 * which packing (0: natural). {@code tail}: undefined bytes follow the last field.
+	 */
+	private record Layout(int keep, int pack, boolean tail) {}
+
+	private Layout layoutOf(Composite c, List<DataTypeComponent> fields) {
+		if (c instanceof Union || fields.isEmpty() ||
+			fields.stream().anyMatch(DataTypeComponent::isBitFieldComponent)) {
+			// Members of a union all start at 0; bit-field packing rules vary: do not second-guess.
+			return new Layout(fields.size(), 0, false);
+		}
+		int[] natural = fit(fields, 0);
+		if (natural[0] == fields.size()) {
+			return new Layout(fields.size(), 0, c.getLength() > natural[1]);
+		}
+		for (int pack : new int[] { 1, 2, 4, 8 }) {
+			int[] packed = fit(fields, pack);
+			if (packed[0] == fields.size()) {
+				return new Layout(fields.size(), pack, c.getLength() > packed[1]);
+			}
+		}
+		return new Layout(natural[0], 0, false);
+	}
+
+	/**
+	 * Lays the fields out with natural alignment (capped at {@code pack} when non-zero) and
+	 * returns {how many leading fields land on their source offsets, the aligned size if all do}.
+	 */
+	private int[] fit(List<DataTypeComponent> fields, int pack) {
+		int end = 0;
+		int maxAlign = 1;
+		for (int i = 0; i < fields.size(); i++) {
+			DataTypeComponent comp = fields.get(i);
+			int align = alignOf(comp.getDataType());
+			if (pack > 0) {
+				align = Math.min(align, pack);
+			}
+			maxAlign = Math.max(maxAlign, align);
+			int at = roundUp(end, align);
+			if (at != comp.getOffset()) {
+				return new int[] { i, -1 };
+			}
+			end = at + comp.getLength();
+		}
+		return new int[] { fields.size(), roundUp(end, maxAlign) };
+	}
+
+	/**
+	 * A type's natural alignment on the source. Ghidra gives a non-packed composite (as PDB
+	 * types are) an alignment of 1, so a composite's alignment is computed from its fields.
+	 */
+	private int alignOf(DataType t) {
+		while (true) {
+			if (t instanceof TypeDef td) {
+				t = td.getBaseDataType();
+			}
+			else if (t instanceof Array a) {
+				t = a.getDataType();
+			}
+			else {
+				break;
+			}
+		}
+		if (t instanceof Composite c && !c.isPackingEnabled()) {
+			int m = 1;
+			for (DataTypeComponent comp : c.getDefinedComponents()) {
+				if (!(comp.getDataType() instanceof Undefined && comp.getFieldName() == null)) {
+					m = Math.max(m, alignOf(comp.getDataType()));
+				}
+			}
+			return m;
+		}
+		return t instanceof Composite c ? c.getAlignment()
+				: src.getDataTypeManager().getDataOrganization().getAlignment(t);
+	}
+
+	private static int roundUp(int v, int align) {
+		return align <= 1 ? v : (v + align - 1) / align * align;
 	}
 
 	/** The composite a field embeds by value (through arrays and typedefs), if any. */
@@ -417,32 +547,6 @@ public final class TypePorter {
 				return t instanceof Composite ? t : null;
 			}
 		}
-	}
-
-	/** Do the defined fields sit where natural alignment would put them on the source? */
-	private boolean isNaturalLayout(Composite c) {
-		if (c instanceof Union) {
-			return true;
-		}
-		StructureDataType probe = new StructureDataType("probe", 0, src.getDataTypeManager());
-		probe.setPackingEnabled(true);
-		List<DataTypeComponent> fields = new ArrayList<>();
-		for (DataTypeComponent comp : c.getDefinedComponents()) {
-			if (comp.getDataType() instanceof Undefined && comp.getFieldName() == null) {
-				continue;
-			}
-			if (comp.isBitFieldComponent()) {
-				return true; // bit-field packing rules vary; do not second-guess
-			}
-			fields.add(comp);
-			probe.add(comp.getDataType(), comp.getLength(), comp.getFieldName(), null);
-		}
-		for (int i = 0; i < fields.size(); i++) {
-			if (probe.getComponent(i).getOffset() != fields.get(i).getOffset()) {
-				return false;
-			}
-		}
-		return true;
 	}
 
 	private static Map<String, Object> layout(Composite s, Composite d, List<String> flags) {

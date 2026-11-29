@@ -190,8 +190,13 @@ public final class VtTools {
 		registry.register(new ToolDef("vt_apply_markup", "Apply markup",
 			"Transfers annotations from source to destination for the selected matches: names, " +
 				"signatures, comments, labels and data types. Available matches are accepted first. " +
-				"Without 'matches' or 'filter', applies to all accepted matches.",
+				"Without 'matches' or 'filter', applies to all accepted matches. A selection of " +
+				"more than " + MAX_BULK + " matches is applied in slices: pass first = 0, then the " +
+				"returned next_first, until it is absent.",
 			matchSelection(session(Schema.object()))
+					.integer("first",
+						"Apply only the slice of the selection (ordered by source address) that " +
+							"starts at this index, " + MAX_BULK + " matches at most.")
 					.string("markup", "Comma-separated kinds: function_name, function_signature, " +
 						"plate_comment, pre_comment, eol_comment, post_comment, repeatable_comment, " +
 						"comments (all five), labels, data_type, or all. Default: all.")
@@ -751,6 +756,12 @@ public final class VtTools {
 	private static List<VTAssociation> chosen(VTSessionDB s, ToolArgs args,
 			boolean defaultAllAccepted,
 			boolean createManual) {
+		return selection(s, args, defaultAllAccepted, createManual, true);
+	}
+
+	@SuppressWarnings("unchecked")
+	private static List<VTAssociation> selection(VTSessionDB s, ToolArgs args,
+			boolean defaultAllAccepted, boolean createManual, boolean bounded) {
 		Object ids = args.asMap().get("matches");
 		Object filter = args.asMap().get("filter");
 		Set<VTAssociation> out = new LinkedHashSet<>();
@@ -774,11 +785,44 @@ public final class VtTools {
 		else {
 			throw new ToolException("Pass 'matches' (ids from vt_matches) or 'filter'.");
 		}
-		if (out.size() > MAX_BULK) {
+		if (bounded && out.size() > MAX_BULK) {
 			throw new ToolException(
 				"Selection has " + out.size() + " matches; narrow it below " + MAX_BULK + ".");
 		}
 		return new ArrayList<>(out);
+	}
+
+	/** One slice of a selection, and where the next one starts (null after the last). */
+	private record Slice(List<VTAssociation> items, int total, Integer nextFirst) {}
+
+	/**
+	 * Like {@link #chosen}, but with 'first' a selection of any size is cut into slices of
+	 * {@link #MAX_BULK}, ordered by source then destination address so that the slices neither
+	 * overlap nor miss a match while the selection itself does not change.
+	 */
+	private static Slice slice(VTSessionDB s, ToolArgs args) {
+		Integer first = args.has("first") ? args.integer("first", 0) : null;
+		if (first == null) {
+			try {
+				List<VTAssociation> all = chosen(s, args, true);
+				return new Slice(all, all.size(), null);
+			}
+			catch (ToolException e) {
+				throw new ToolException(e.getMessage().replace("; narrow it below " + MAX_BULK,
+					"; apply it in slices with first = 0, " + MAX_BULK + ", ... (each result " +
+						"gives next_first), or narrow it below " + MAX_BULK));
+			}
+		}
+		if (first < 0) {
+			throw new ToolException("first must be 0 or more.");
+		}
+		List<VTAssociation> all = selection(s, args, true, false, false);
+		all.sort(Comparator.comparing(VTAssociation::getSourceAddress)
+				.thenComparing(VTAssociation::getDestinationAddress));
+		int from = Math.min(first, all.size());
+		int to = Math.min(from + MAX_BULK, all.size());
+		return new Slice(new ArrayList<>(all.subList(from, to)), all.size(),
+			to < all.size() ? to : null);
 	}
 
 	private static ToolResult setStatus(GhidraContext ctx, ToolArgs args, String action) {
@@ -926,7 +970,8 @@ public final class VtTools {
 
 	private static ToolResult applyMarkup(GhidraContext ctx, ToolArgs args) {
 		VTSessionDB s = sessions(ctx).resolve(args.string("session", null));
-		List<VTAssociation> sel = chosen(s, args, true);
+		Slice slice = slice(s, args);
+		List<VTAssociation> sel = slice.items();
 		Set<VTMarkupType> kinds = kinds(args.string("markup", null));
 		String mode = args.string("mode", "default").toLowerCase(Locale.ROOT);
 		boolean sourceNamespace = args.bool("use_source_namespace", true);
@@ -1033,18 +1078,39 @@ public final class VtTools {
 		});
 		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("matches", counts[2]);
+		if (args.has("first")) {
+			out.put("selection_total", slice.total());
+			out.put("first", args.integer("first", 0));
+			if (slice.nextFirst() != null) {
+				out.put("next_first", slice.nextFirst());
+			}
+		}
 		out.put("newly_accepted", counts[0]);
 		out.put("applied", applied);
 		out.put("skipped_items", counts[1]);
 		if (cross != null) {
 			out.put("cross_architecture", true);
-			out.put("types_ported", cross.porter().composites());
+			// Every ported composite is listed by vt_port_types; here only the ones to look at.
+			List<Map<String, Object>> types = cross.porter().composites();
+			List<Map<String, Object>> flagged =
+				types.stream().filter(m -> m.containsKey("check")).toList();
+			out.put("types_ported", types.size());
+			out.put("types_to_check", flagged.size() > 50 ? flagged.subList(0, 50) : flagged);
+			if (flagged.size() > 50) {
+				out.put("types_to_check_total", flagged.size());
+			}
 			if (!cross.porter().collisions().isEmpty()) {
 				out.put("type_collisions", cross.porter().collisions());
 			}
 		}
 		out.put("problems", problems.size() > 50 ? problems.subList(0, 50) : problems);
-		out.put("next", "Save with vt_save_session to keep the destination changes.");
+		if (problems.size() > 50) {
+			out.put("problems_total", problems.size());
+		}
+		out.put("next", slice.nextFirst() != null
+				? "Call again with first = " + slice.nextFirst() + " for the next slice; save with " +
+					"vt_save_session to keep the destination changes."
+				: "Save with vt_save_session to keep the destination changes.");
 		return ToolResult.json(out);
 	}
 }

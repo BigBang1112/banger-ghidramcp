@@ -136,8 +136,12 @@ public final class VtPipelineTools {
 				"alignment, for version tracking between x86-64 and x86 (Ghidra's copy keeps byte " +
 				"offsets, which breaks every struct with a pointer in it). Fields are kept in order; " +
 				"pointers become destination-sized; nested and pointed-to types are ported too. " +
+				"A #pragma pack layout is ported with the same packing. A struct with undefined " +
+				"bytes between its fields (a partly recovered class) keeps only the fields before " +
+				"the first gap, since what follows has no known offset on the destination: it is " +
+				"reported as partial with fields_not_ported, and its size is a lower bound. " +
 				"Reports each composite's size and moved fields, and flags pointer-sized unknown " +
-				"fields and source layouts that are not natural. Types that already exist in the " +
+				"fields. Types that already exist in the " +
 				"destination are kept unless overwrite is set. A different kind of type at the " +
 				"same path (an enum where a struct is ported) is kept too: the ported type is " +
 				"added as '<name>.conflict' and listed under collisions. Use dry_run to see the " +
