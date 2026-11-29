@@ -11,6 +11,9 @@ import ghidra.MiscellaneousPluginPackage;
 import ghidra.app.plugin.PluginCategoryNames;
 import ghidra.app.plugin.ProgramPlugin;
 import ghidra.framework.main.ApplicationLevelPlugin;
+import ghidra.framework.main.FrontEndTool;
+import ghidra.framework.model.Project;
+import ghidra.framework.model.ProjectListener;
 import ghidra.framework.options.OptionsChangeListener;
 import ghidra.framework.options.ToolOptions;
 import ghidra.framework.plugintool.PluginInfo;
@@ -51,6 +54,18 @@ public class BangerMcpPlugin extends ProgramPlugin
 	private static final String MENU = "BangerMCP";
 
 	private final Consumer<String> statusListener = this::showStatus;
+	/** Registered in the project window only: that tool lives across project switches. */
+	private final ProjectListener projectListener = new ProjectListener() {
+		@Override
+		public void projectOpened(Project project) {
+			// Nothing to do: the resolvers scope themselves to the active project.
+		}
+
+		@Override
+		public void projectClosed(Project project) {
+			McpServerManager.get().projectClosed(project);
+		}
+	};
 	private McpStatusProvider statusProvider;
 	private ToolOptions options;
 
@@ -65,12 +80,18 @@ public class BangerMcpPlugin extends ProgramPlugin
 		tool.addComponentProvider(statusProvider, false);
 		createActions();
 		registerOptions();
+		if (tool instanceof FrontEndTool frontEnd) {
+			frontEnd.addProjectListener(projectListener);
+		}
 		McpServerManager.get().attach(this, statusListener);
 	}
 
 	@Override
 	protected void dispose() {
 		UiContext.clear(tool);
+		if (tool instanceof FrontEndTool frontEnd) {
+			frontEnd.removeProjectListener(projectListener);
+		}
 		if (options != null) {
 			options.removeOptionsChangeListener(this);
 		}

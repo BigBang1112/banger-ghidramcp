@@ -7,6 +7,8 @@ import java.util.List;
 import java.util.Map;
 
 import banger.mcp.ghidra.GhidraContext;
+import banger.mcp.ghidra.ProgramResolver;
+import banger.mcp.ghidra.ProjectScoped;
 import banger.mcp.server.ToolException;
 import ghidra.feature.vt.api.db.VTSessionDB;
 import ghidra.feature.vt.api.main.VTSession;
@@ -20,11 +22,17 @@ import ghidra.util.task.TaskMonitor;
  * Version tracking sessions this server has open, with itself as consumer. Sessions live in
  * the project, so the user can open the same session in Ghidra's Version Tracking tool and
  * see the server's work (Ghidra shares one instance between consumers).
+ *
+ * <p>Sessions are scoped to the project that was active when they were opened, like
+ * {@link ProgramResolver}: after a project switch they are released before the next lookup,
+ * because the next project may well have a session with the same path.
  */
-public final class VtSessions implements AutoCloseable {
+public final class VtSessions implements AutoCloseable, ProjectScoped {
 
 	private final GhidraContext ctx;
 	private final Map<String, VTSessionDB> open = new LinkedHashMap<>();
+	/** The project {@link #open} came from. */
+	private Project scope;
 
 	public VtSessions(GhidraContext ctx) {
 		this.ctx = ctx;
@@ -32,6 +40,7 @@ public final class VtSessions implements AutoCloseable {
 
 	/** Session by project path or name; null picks the only open one. */
 	public synchronized VTSessionDB resolve(String name) {
+		syncProject();
 		dropClosed();
 		if (name == null || name.isBlank()) {
 			if (open.size() == 1) {
@@ -52,6 +61,12 @@ public final class VtSessions implements AutoCloseable {
 	}
 
 	public synchronized VTSessionDB open(DomainFile df) {
+		syncProject();
+		Project project = project();
+		if (!ProgramResolver.belongsTo(df, project)) {
+			throw new ToolException("'" + df.getPathname() + "' is not in the active project " +
+				project.getName() + ".");
+		}
 		VTSessionDB existing = open.get(df.getPathname());
 		if (existing != null && !existing.isClosed()) {
 			return existing;
@@ -70,6 +85,7 @@ public final class VtSessions implements AutoCloseable {
 	/** Creates a session and stores it in the project. */
 	public synchronized VTSessionDB create(String name, String folderPath, Program source,
 			Program destination) {
+		syncProject();
 		if (source == destination) {
 			throw new ToolException("Source and destination must be different programs.");
 		}
@@ -111,6 +127,7 @@ public final class VtSessions implements AutoCloseable {
 	}
 
 	public synchronized boolean isOpen(String path) {
+		syncProject();
 		VTSessionDB s = open.get(path);
 		return s != null && !s.isClosed();
 	}
@@ -166,7 +183,7 @@ public final class VtSessions implements AutoCloseable {
 
 	private Project project() {
 		Project p = ctx.env().project();
-		if (p == null) {
+		if (p == null || p.isClosed()) {
 			throw new ToolException("No Ghidra project is open.");
 		}
 		return p;
@@ -191,13 +208,34 @@ public final class VtSessions implements AutoCloseable {
 		open.values().removeIf(VTSessionDB::isClosed);
 	}
 
+	/** Releases the sessions of a previous project; called before every use of {@link #open}. */
+	private void syncProject() {
+		Project now = ctx.env().project();
+		if (now != scope || (scope != null && scope.isClosed())) {
+			releaseAll();
+			scope = now;
+		}
+	}
+
 	@Override
-	public synchronized void close() {
+	public synchronized void projectClosed(Project project) {
+		if (scope == project) {
+			releaseAll();
+			scope = null;
+		}
+	}
+
+	private void releaseAll() {
 		for (VTSessionDB s : open.values()) {
 			if (!s.isClosed()) {
 				s.release(this);
 			}
 		}
 		open.clear();
+	}
+
+	@Override
+	public synchronized void close() {
+		releaseAll();
 	}
 }

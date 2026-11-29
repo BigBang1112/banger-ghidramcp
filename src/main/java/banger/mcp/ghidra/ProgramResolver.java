@@ -16,11 +16,17 @@ import ghidra.util.task.TaskMonitor;
 /**
  * Resolves the {@code program} argument to a {@link Program}. Programs that are not open in any
  * tool are opened on demand with this resolver as consumer and released by {@link #close()}.
+ *
+ * <p>Those programs belong to the project that was active when they were opened. When the
+ * active project changes (the GUI server outlives a project switch), they are released before
+ * the next lookup, so a request never reaches a program of the previous project.
  */
-public final class ProgramResolver implements AutoCloseable {
+public final class ProgramResolver implements AutoCloseable, ProjectScoped {
 
 	private final GhidraEnv env;
 	private final Map<String, Program> opened = new LinkedHashMap<>();
+	/** The project {@link #opened} came from. */
+	private Project scope;
 
 	public ProgramResolver(GhidraEnv env) {
 		this.env = env;
@@ -49,6 +55,7 @@ public final class ProgramResolver implements AutoCloseable {
 
 	/** Programs open in tools plus those opened by this resolver. */
 	public synchronized List<Program> openPrograms() {
+		syncProject();
 		dropClosed();
 		List<Program> all = new ArrayList<>(env.openPrograms());
 		for (Program p : opened.values()) {
@@ -61,7 +68,11 @@ public final class ProgramResolver implements AutoCloseable {
 
 	/** Opens (or returns) a project file as a program. */
 	public synchronized Program open(DomainFile df) {
-		dropClosed();
+		Project project = requireProject();
+		if (!belongsTo(df, project)) {
+			throw new ToolException("'" + df.getPathname() + "' is not in the active project " +
+				project.getName() + ".");
+		}
 		for (Program p : openPrograms()) {
 			if (p.getDomainFile().getPathname().equals(df.getPathname())) {
 				return p;
@@ -83,11 +94,12 @@ public final class ProgramResolver implements AutoCloseable {
 	}
 
 	private Program defaultProgram() {
+		List<Program> open = openPrograms();
 		Program active = env.activeProgram();
-		if (active != null && !active.isClosed()) {
+		// Only a program that is still open now: the last UI context can outlive its project.
+		if (active != null && !active.isClosed() && open.stream().anyMatch(p -> p == active)) {
 			return active;
 		}
-		List<Program> open = openPrograms();
 		if (open.size() == 1) {
 			return open.get(0);
 		}
@@ -101,11 +113,21 @@ public final class ProgramResolver implements AutoCloseable {
 		throw new ToolException(sb.toString());
 	}
 
-	private DomainFile findFile(String name) {
+	private Project requireProject() {
 		Project project = env.project();
-		if (project == null) {
+		if (project == null || project.isClosed()) {
 			throw new ToolException("No Ghidra project is open.");
 		}
+		return project;
+	}
+
+	/** True if {@code df} is a file of {@code project} (not of another project or a view). */
+	public static boolean belongsTo(DomainFile df, Project project) {
+		return project != null && project.getProjectLocator().equals(df.getProjectLocator());
+	}
+
+	private DomainFile findFile(String name) {
+		Project project = requireProject();
 		DomainFile byPath = name.startsWith("/") ? project.getProjectData().getFile(name) : null;
 		if (byPath != null) {
 			return byPath;
@@ -144,13 +166,34 @@ public final class ProgramResolver implements AutoCloseable {
 		opened.values().removeIf(Program::isClosed);
 	}
 
+	/** Releases the programs of a previous project; called before every use of {@link #opened}. */
+	private void syncProject() {
+		Project now = env.project();
+		if (now != scope || (scope != null && scope.isClosed())) {
+			releaseAll();
+			scope = now;
+		}
+	}
+
 	@Override
-	public synchronized void close() {
+	public synchronized void projectClosed(Project project) {
+		if (scope == project) {
+			releaseAll();
+			scope = null;
+		}
+	}
+
+	private void releaseAll() {
 		for (Program p : opened.values()) {
 			if (!p.isClosed()) {
 				p.release(this);
 			}
 		}
 		opened.clear();
+	}
+
+	@Override
+	public synchronized void close() {
+		releaseAll();
 	}
 }

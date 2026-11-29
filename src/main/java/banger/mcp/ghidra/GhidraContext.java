@@ -1,7 +1,10 @@
 package banger.mcp.ghidra;
 
+import java.util.List;
+
 import banger.mcp.server.ToolArgs;
 import banger.mcp.server.ToolPolicy;
+import ghidra.framework.model.Project;
 import ghidra.program.model.listing.Program;
 
 /** Shared services handed to every tool group; closed when the server stops. */
@@ -55,6 +58,25 @@ public final class GhidraContext implements AutoCloseable {
 	/** The program named by the standard {@code program} argument. */
 	public Program program(ToolArgs args) {
 		return programs.resolve(args.string("program", null));
+	}
+
+	/**
+	 * Releases everything the server opened from {@code project}, which has just closed. Each
+	 * cache also notices a project switch on its next lookup; this only frees things sooner.
+	 */
+	public void projectClosed(Project project) {
+		List<AutoCloseable> services;
+		synchronized (this) {
+			services = List.copyOf(extensions.values());
+		}
+		// Sessions first: they hold their source and destination programs open.
+		for (AutoCloseable c : services) {
+			if (c instanceof ProjectScoped scoped) {
+				scoped.projectClosed(project);
+			}
+		}
+		programs.projectClosed(project);
+		decompilers.dropClosed();
 	}
 
 	@Override

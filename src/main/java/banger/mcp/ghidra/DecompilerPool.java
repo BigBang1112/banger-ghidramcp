@@ -134,7 +134,12 @@ public final class DecompilerPool implements AutoCloseable {
 	}
 
 	private synchronized Slot slot(Program program) {
-		// Drop pools of programs that were closed meanwhile.
+		dropClosed();
+		return slots.computeIfAbsent(program, p -> new Slot());
+	}
+
+	/** Disposes the decompilers of programs that were closed meanwhile. */
+	public synchronized void dropClosed() {
 		slots.entrySet().removeIf(e -> {
 			if (e.getKey().isClosed()) {
 				e.getValue().all.forEach(DecompInterface::dispose);
@@ -142,7 +147,6 @@ public final class DecompilerPool implements AutoCloseable {
 			}
 			return false;
 		});
-		return slots.computeIfAbsent(program, p -> new Slot());
 	}
 
 	private static DecompInterface acquire(Slot slot, Program program) {

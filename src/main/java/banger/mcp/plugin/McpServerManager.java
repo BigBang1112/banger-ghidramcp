@@ -12,6 +12,7 @@ import banger.mcp.ghidra.GhidraEnv;
 import banger.mcp.ghidra.GuiGhidraEnv;
 import banger.mcp.server.McpServerHost;
 import banger.mcp.server.ToolPolicy;
+import ghidra.framework.model.Project;
 import ghidra.util.Msg;
 
 /**
@@ -139,6 +140,20 @@ public final class McpServerManager implements ToolPolicy {
 
 	public synchronized void start() {
 		startAsync();
+	}
+
+	/**
+	 * The server survives a project switch; release what it opened from the closed project.
+	 * Runs off the calling (Swing) thread, since a request may hold the resolvers for a while.
+	 */
+	public synchronized void projectClosed(Project project) {
+		BangerMcp.Server srv = server;
+		if (srv == null) {
+			return;
+		}
+		Thread t = new Thread(() -> srv.projectClosed(project), "BangerMCP-project-closed");
+		t.setDaemon(true);
+		t.start();
 	}
 
 	/** Starts the server off the calling (usually Swing) thread. */

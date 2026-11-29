@@ -15,6 +15,7 @@ import banger.mcp.tools.SymbolTools;
 import banger.mcp.tools.VtPipelineTools;
 import banger.mcp.tools.VtTools;
 import banger.mcp.tools.WriteTools;
+import ghidra.framework.model.Project;
 
 /** Assembles the server: every tool group, wired to a {@link GhidraEnv}. */
 public final class BangerMcp {
@@ -69,6 +70,11 @@ public final class BangerMcp {
 		public void stop() {
 			host.stop();
 			context.close();
+		}
+
+		/** Releases what this server opened from {@code project}, which has just closed. */
+		public void projectClosed(Project project) {
+			context.projectClosed(project);
 		}
 	}
 
