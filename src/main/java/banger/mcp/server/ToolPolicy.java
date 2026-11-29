@@ -37,7 +37,7 @@ public interface ToolPolicy {
 	};
 
 	default void check(ToolDef tool) {
-		if (!tool.hints().readOnly() && !allowWrites()) {
+		if (tool.hints().editsPrograms() && !allowWrites()) {
 			throw new ToolException("'" + tool.name() + "' modifies the program, and write " +
 				"operations are disabled in BangerMCP settings (Edit > Tool Options > BangerMCP).");
 		}

@@ -47,7 +47,7 @@ public final class CoreTools {
 			"Stops a headless server (started with the BangerMcpServe.java script) after this " +
 				"reply. Unsaved changes are lost; call save_program or vt_save_session first. Not " +
 				"available in the Ghidra GUI.",
-			Schema.empty(), new ToolDef.Hints(false, false, true), args -> {
+			Schema.empty(), ToolDef.Hints.SERVER_CONTROL, args -> {
 				if (!ctx.env().requestShutdown()) {
 					throw new ToolException(
 						"shutdown only works for headless servers; in Ghidra use " +

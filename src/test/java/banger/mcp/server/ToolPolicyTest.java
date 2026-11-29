@@ -43,4 +43,13 @@ class ToolPolicyTest {
 		assertTrue(r.invoke(tool("w", ToolDef.Hints.WRITE), Map.of()).isError());
 		assertTrue(r.invoke(tool("d", ToolDef.Hints.DESTRUCTIVE), Map.of()).isError());
 	}
+
+	@Test
+	void serverControlWorksWithWritesOff() {
+		// e.g. shutdown of a headless server started with writes=false
+		ToolRegistry r = new ToolRegistry().policy(policy(false, false));
+		ToolResult c = r.invoke(tool("c", ToolDef.Hints.SERVER_CONTROL), Map.of());
+		assertFalse(c.isError(), c.text());
+		assertFalse(ToolDef.Hints.SERVER_CONTROL.readOnly(), "clients should still confirm it");
+	}
 }
