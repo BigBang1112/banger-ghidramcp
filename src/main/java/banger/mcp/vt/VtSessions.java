@@ -5,15 +5,21 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 import banger.mcp.ghidra.GhidraContext;
 import banger.mcp.ghidra.ProgramResolver;
 import banger.mcp.ghidra.ProjectScoped;
 import banger.mcp.server.ToolException;
 import ghidra.feature.vt.api.db.VTSessionDB;
+import ghidra.feature.vt.api.main.VTAssociation;
 import ghidra.feature.vt.api.main.VTSession;
 import ghidra.framework.model.DomainFile;
 import ghidra.framework.model.DomainFolder;
+import ghidra.framework.model.DomainObjectEvent;
+import ghidra.framework.model.DomainObjectListener;
+import ghidra.program.database.DbObject;
 import ghidra.framework.model.Project;
 import ghidra.program.model.listing.Program;
 import ghidra.util.task.TaskMonitor;
@@ -31,6 +37,18 @@ public final class VtSessions implements AutoCloseable, ProjectScoped {
 
 	private final GhidraContext ctx;
 	private final Map<String, VTSessionDB> open = new LinkedHashMap<>();
+	/**
+	 * Sessions restored by an undo or redo since their markup items were last refreshed. Ghidra
+	 * keeps each association's markup items in memory and, since its database objects refresh
+	 * lazily, an undo no longer drops them: an association would go on reporting markup as
+	 * applied that the undo removed, and markup applied again would be skipped as done.
+	 */
+	private final Set<VTSessionDB> restored = ConcurrentHashMap.newKeySet();
+	private final DomainObjectListener restoreListener = ev -> {
+		if (ev.contains(DomainObjectEvent.RESTORED) && ev.getSource() instanceof VTSessionDB s) {
+			restored.add(s);
+		}
+	};
 	/** The project {@link #open} came from. */
 	private Project scope;
 
@@ -40,6 +58,36 @@ public final class VtSessions implements AutoCloseable, ProjectScoped {
 
 	/** Session by project path or name; null picks the only open one. */
 	public synchronized VTSessionDB resolve(String name) {
+		return fresh(lookup(name));
+	}
+
+	/**
+	 * Marks the open sessions that track {@code p} as restored. The undo tool calls this right
+	 * after an undo: the session's own restore event arrives later, on another thread, and the
+	 * next call must not see markup the undo removed.
+	 */
+	public synchronized void restored(Program p) {
+		for (VTSessionDB s : open.values()) {
+			if (!s.isClosed() &&
+				(s.getDestinationProgram() == p || s.getSourceProgram() == p)) {
+				restored.add(s);
+			}
+		}
+	}
+
+	/** Drops the cached markup items of a session restored since they were read. */
+	private VTSessionDB fresh(VTSessionDB s) {
+		if (restored.remove(s)) {
+			for (VTAssociation a : s.getAssociationManager().getAssociations()) {
+				if (a instanceof DbObject o) {
+					o.setInvalid(); // VTAssociationDB also clears its markup items here
+				}
+			}
+		}
+		return s;
+	}
+
+	private VTSessionDB lookup(String name) {
 		syncProject();
 		dropClosed();
 		if (name == null || name.isBlank()) {
@@ -69,11 +117,11 @@ public final class VtSessions implements AutoCloseable, ProjectScoped {
 		}
 		VTSessionDB existing = open.get(df.getPathname());
 		if (existing != null && !existing.isClosed()) {
-			return existing;
+			return fresh(existing);
 		}
 		try {
 			VTSessionDB s = (VTSessionDB) df.getDomainObject(this, true, false, TaskMonitor.DUMMY);
-			open.put(df.getPathname(), s);
+			track(df.getPathname(), s);
 			return s;
 		}
 		catch (Exception e) {
@@ -104,7 +152,7 @@ public final class VtSessions implements AutoCloseable, ProjectScoped {
 		try {
 			session = new VTSessionDB(name, source, destination, this);
 			DomainFile df = folder.createFile(name, session, TaskMonitor.DUMMY);
-			open.put(df.getPathname(), session);
+			track(df.getPathname(), session);
 			return session;
 		}
 		catch (ToolException e) {
@@ -134,7 +182,19 @@ public final class VtSessions implements AutoCloseable, ProjectScoped {
 
 	public synchronized void close(VTSessionDB s) {
 		open.values().remove(s);
+		untrack(s);
+	}
+
+	private void track(String path, VTSessionDB s) {
+		open.put(path, s);
+		s.addListener(restoreListener);
+	}
+
+	/** Stops listening to a session and releases it. */
+	private void untrack(VTSessionDB s) {
+		restored.remove(s);
 		if (!s.isClosed()) {
+			s.removeListener(restoreListener);
 			s.release(this);
 		}
 	}
@@ -206,6 +266,7 @@ public final class VtSessions implements AutoCloseable, ProjectScoped {
 
 	private void dropClosed() {
 		open.values().removeIf(VTSessionDB::isClosed);
+		restored.removeIf(VTSessionDB::isClosed);
 	}
 
 	/** Releases the sessions of a previous project; called before every use of {@link #open}. */
@@ -227,11 +288,10 @@ public final class VtSessions implements AutoCloseable, ProjectScoped {
 
 	private void releaseAll() {
 		for (VTSessionDB s : open.values()) {
-			if (!s.isClosed()) {
-				s.release(this);
-			}
+			untrack(s);
 		}
 		open.clear();
+		restored.clear();
 	}
 
 	@Override

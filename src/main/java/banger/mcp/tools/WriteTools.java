@@ -171,7 +171,7 @@ public final class WriteTools {
 			"Undoes the most recent change to the program, but only if it was made through MCP " +
 				"(its undo label starts with 'MCP:'). Changes the user made in Ghidra are never undone.",
 			Schema.object().program().build(),
-			ToolDef.Hints.WRITE, args -> undo(ctx.program(args))));
+			ToolDef.Hints.WRITE, args -> undo(ctx, ctx.program(args))));
 
 		registry.register(new ToolDef("save_program", "Save program",
 			"Saves the program to the project. Needed for programs that are not open in a Ghidra " +
@@ -549,7 +549,7 @@ public final class WriteTools {
 		return ToolResult.json(Map.of("applied", parsed.size(), "results", results));
 	}
 
-	private static ToolResult undo(Program p) {
+	private static ToolResult undo(GhidraContext ctx, Program p) {
 		// Checking the undo name and undoing must not be split by another write, or the undo
 		// would revert that write instead of the step that was checked.
 		return Writes.exclusive(p, "Undo", () -> {
@@ -562,6 +562,8 @@ public final class WriteTools {
 					"through MCP, so it is not undone. Undo it in Ghidra if that is intended.");
 			}
 			p.undo();
+			// An undo of markup also reverts the version tracking session it was applied with.
+			VtTools.sessions(ctx).restored(p);
 			Map<String, Object> out = new LinkedHashMap<>();
 			out.put("undone", name);
 			out.put("next_undo", p.canUndo() ? p.getUndoName() : null);

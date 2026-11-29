@@ -223,6 +223,20 @@ class VtToolsIT {
 				Map.of("program", "vt_v2.exe", "target", dst.get("address").getAsString()))
 						.get("name")
 						.getAsString());
+		// The session forgets the undone markup too: not reported applied, and applied again.
+		String name = "";
+		for (JsonElement e : obj("vt_match_detail", Map.of("match", colorMatch))
+				.getAsJsonArray("markup")) {
+			if (e.getAsJsonObject().get("kind").getAsString().equals("function_name")) {
+				name = e.getAsJsonObject().get("status").getAsString();
+			}
+		}
+		assertFalse(name.startsWith("Applied"), "function_name after undo: " + name);
+		JsonObject again = obj("vt_apply_markup",
+			Map.of("matches", List.of(colorMatch), "markup", "function_name", "mode", "replace"));
+		assertEquals(1, again.getAsJsonObject("applied").get("function_name").getAsInt(),
+			again.toString());
+		obj("undo", Map.of("program", "vt_v2.exe"));
 
 		// Default mode keeps the developer's real name but adds the analyst's comments.
 		obj("vt_set_status", Map.of("action", "accept", "filter",
