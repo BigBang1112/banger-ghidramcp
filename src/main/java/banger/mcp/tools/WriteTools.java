@@ -8,6 +8,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.MatchResult;
+import java.util.regex.Pattern;
 
 import banger.mcp.ghidra.Fmt;
 import banger.mcp.ghidra.GhidraContext;
@@ -30,6 +32,7 @@ import ghidra.program.model.data.DataTypeConflictHandler;
 import ghidra.program.model.data.DataUtilities;
 import ghidra.program.model.data.DataUtilities.ClearDataMode;
 import ghidra.program.model.data.FunctionDefinitionDataType;
+import ghidra.program.model.lang.PrototypeModel;
 import ghidra.program.model.listing.CommentType;
 import ghidra.program.model.listing.Data;
 import ghidra.program.model.listing.Function;
@@ -87,15 +90,23 @@ public final class WriteTools {
 			ToolDef.Hints.WRITE, args -> setComment(ctx.program(args), args)));
 
 		registry.register(new ToolDef("set_signature", "Set function signature",
-			"Sets a function's prototype from C, e.g. 'int checksum(Packet *pkt, int len)'. " +
-				"Parameter names and types and the return type are applied; the function name " +
-				"in the text is ignored (use rename). Include a calling convention such as " +
-				"__fastcall to change it.",
+			"Sets a function's prototype from C, e.g. 'int checksum(Packet *pkt, int len)', " +
+				"and/or its calling convention. Parameter names and types and the return type " +
+				"are applied; the function name in the text is ignored (use rename). A calling " +
+				"convention can be written in the prototype ('int __thiscall " +
+				"Shape::area(Shape *this)') or passed alone as calling_convention to change " +
+				"only that. It must be one the program's compiler defines (Windows x86 and " +
+				"x86-64: __cdecl, __stdcall, __fastcall, __thiscall); an unknown one is " +
+				"refused with the list of valid ones.",
 			Schema.object()
 					.program()
 					.target("Function to change")
-					.string("signature", "C function prototype.")
-					.required("signature")
+					.string("signature",
+						"C function prototype, optionally with a calling convention. Optional " +
+							"when calling_convention is given.")
+					.string("calling_convention",
+						"Calling convention to set, e.g. '__stdcall' or '__thiscall'; " +
+							"'default' for the compiler's default.")
 					.build(),
 			ToolDef.Hints.WRITE, args -> setSignature(ctx.program(args), args)));
 
@@ -253,20 +264,45 @@ public final class WriteTools {
 
 	private static ToolResult setSignature(Program p, ToolArgs args) {
 		Function f = Targets.resolveFunction(p, args.requireString("target"));
-		String text = args.requireString("signature");
-		FunctionDefinitionDataType def;
-		try {
-			def = new FunctionSignatureParser(p.getDataTypeManager(), null).parse(f.getSignature(),
-				text);
+		String text = args.string("signature", null);
+		String ccArg = args.string("calling_convention", null);
+		boolean hasText = text != null && !text.isBlank();
+		if (!hasText && (ccArg == null || ccArg.isBlank())) {
+			throw new ToolException("Pass 'signature', 'calling_convention', or both.");
 		}
-		catch (Exception e) {
-			throw new ToolException("Cannot parse signature '" + text + "': " + e.getMessage());
+		String cc = ccArg == null || ccArg.isBlank() ? null : convention(p, ccArg.trim());
+		FunctionDefinitionDataType def = null;
+		if (hasText) {
+			// Ghidra's signature parser knows no calling conventions: it would read
+			// "int __thiscall" as the return type. Take the convention out first.
+			Prototype proto = splitConvention(p, text);
+			if (proto.convention() != null) {
+				if (cc != null && !cc.equals(proto.convention())) {
+					throw new ToolException("The signature says " + proto.convention() +
+						" but calling_convention is " + cc + "; pass only one.");
+				}
+				cc = proto.convention();
+			}
+			try {
+				def = new FunctionSignatureParser(p.getDataTypeManager(), null)
+						.parse(f.getSignature(), proto.text());
+			}
+			catch (Exception e) {
+				throw new ToolException("Cannot parse signature '" + text + "': " + e.getMessage());
+			}
 		}
-		String cc = def.getCallingConventionName();
-		boolean keepConvention = cc == null || cc.equals("unknown") || cc.equals("default");
+		FunctionDefinitionDataType parsed = def;
+		String convention = cc;
 		Writes.run(p, "set signature of " + Fmt.qualified(f), () -> {
-			ApplyFunctionSignatureCmd cmd = new ApplyFunctionSignatureCmd(f.getEntryPoint(), def,
-				SourceType.USER_DEFINED, keepConvention, false,
+			if (parsed == null) {
+				f.setCallingConvention(convention); // the convention only, nothing else
+				return null;
+			}
+			if (convention != null) {
+				parsed.setCallingConvention(convention);
+			}
+			ApplyFunctionSignatureCmd cmd = new ApplyFunctionSignatureCmd(f.getEntryPoint(),
+				parsed, SourceType.USER_DEFINED, convention == null, false,
 				DataTypeConflictHandler.DEFAULT_HANDLER,
 				ghidra.app.cmd.function.FunctionRenameOption.NO_CHANGE);
 			if (!cmd.applyTo(p, TaskMonitor.DUMMY)) {
@@ -278,6 +314,72 @@ public final class WriteTools {
 		out.put("signature", f.getPrototypeString(false, false));
 		out.put("calling_convention", f.getCallingConventionName());
 		return ToolResult.json(out);
+	}
+
+	/** A prototype with its calling convention taken out (null when it named none). */
+	record Prototype(String text, String convention) {}
+
+	/** Words that are calling conventions on some compiler, defined for this program or not. */
+	private static final Pattern CONVENTION_WORD = Pattern.compile(
+		"(?i)_*(cdecl|stdcall|fastcall|thiscall|vectorcall|pascal|clrcall|regcall|syscall)");
+	private static final Pattern WORD = Pattern.compile("[A-Za-z_]\\w*");
+
+	/**
+	 * Takes a calling convention out of the words before '(' (the last one is the function's
+	 * name, never a convention): 'int __thiscall Shape::area(Shape *this)'.
+	 */
+	static Prototype splitConvention(Program p, String text) {
+		int paren = text.indexOf('(');
+		if (paren < 0) {
+			return new Prototype(text, null);
+		}
+		String head = text.substring(0, paren);
+		List<MatchResult> words = WORD.matcher(head).results().toList();
+		for (int i = 0; i < words.size() - 1; i++) {
+			MatchResult w = words.get(i);
+			String known = knownConvention(p, w.group());
+			if (known != null) {
+				return new Prototype(head.substring(0, w.start()) + head.substring(w.end()) +
+					text.substring(paren), known);
+			}
+			if (CONVENTION_WORD.matcher(w.group()).matches()) {
+				throw unknownConvention(p, w.group());
+			}
+		}
+		return new Prototype(text, null);
+	}
+
+	/** The program's name for a calling convention ('stdcall' finds '__stdcall'), or null. */
+	private static String knownConvention(Program p, String name) {
+		for (PrototypeModel m : p.getCompilerSpec().getCallingConventions()) {
+			if (m.getName().equals(name) || m.getName().equals("__" + name)) {
+				return m.getName();
+			}
+		}
+		return null;
+	}
+
+	/** A calling convention of the program, or 'default' for its compiler's default. */
+	private static String convention(Program p, String name) {
+		if (name.equalsIgnoreCase("default")) {
+			return p.getCompilerSpec().getDefaultCallingConvention().getName();
+		}
+		String known = knownConvention(p, name);
+		if (known == null) {
+			throw unknownConvention(p, name);
+		}
+		return known;
+	}
+
+	private static ToolException unknownConvention(Program p, String name) {
+		List<String> names = new ArrayList<>();
+		for (PrototypeModel m : p.getCompilerSpec().getCallingConventions()) {
+			names.add(m.getName());
+		}
+		return new ToolException("'" + name + "' is not a calling convention of " +
+			p.getDomainFile().getPathname() +
+			" (" + p.getLanguageID() + "). It has: " + String.join(", ", names) +
+			"; or pass 'default'.");
 	}
 
 	private static ToolResult setVariable(GhidraContext ctx, Program p, ToolArgs args) {
