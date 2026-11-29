@@ -267,21 +267,16 @@ public final class VtPipelineTools {
 			throw new ToolException("Pass types (names or paths) or a category.");
 		}
 		Program dst = p[1];
-		int tx = dst.startTransaction(
-			Writes.TX_PREFIX + "port " + roots.size() + " types from " + p[0].getName());
-		boolean commit = false;
-		try {
-			Map<String, Object> out = new LinkedHashMap<>();
-			out.put("source", p[0].getDomainFile().getPathname());
-			out.put("destination", dst.getDomainFile().getPathname());
-			out.put("dry_run", dryRun);
-			out.putAll(porter.port(roots));
-			commit = !dryRun;
-			return ToolResult.json(out);
-		}
-		finally {
-			dst.endTransaction(tx, commit);
-		}
+		// A dry run ports for real and then rolls back, so the report matches a real run.
+		return Writes.run(dst, "port " + roots.size() + " types from " + p[0].getName(), !dryRun,
+			() -> {
+				Map<String, Object> out = new LinkedHashMap<>();
+				out.put("source", p[0].getDomainFile().getPathname());
+				out.put("destination", dst.getDomainFile().getPathname());
+				out.put("dry_run", dryRun);
+				out.putAll(porter.port(roots));
+				return ToolResult.json(out);
+			});
 	}
 
 	private static String strip(String n) {

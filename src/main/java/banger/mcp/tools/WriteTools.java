@@ -448,24 +448,23 @@ public final class WriteTools {
 	}
 
 	private static ToolResult undo(Program p) {
-		if (!p.canUndo()) {
-			throw new ToolException("Nothing to undo in " + p.getName() + ".");
-		}
-		String name = p.getUndoName();
-		if (!Writes.isMcpUndoName(name)) {
-			throw new ToolException("The last change ('" + name + "') was not made through MCP, " +
-				"so it is not undone. Undo it in Ghidra if that is intended.");
-		}
-		try {
+		// Checking the undo name and undoing must not be split by another write, or the undo
+		// would revert that write instead of the step that was checked.
+		return Writes.exclusive(p, "Undo", () -> {
+			if (!p.canUndo()) {
+				throw new ToolException("Nothing to undo in " + p.getName() + ".");
+			}
+			String name = p.getUndoName();
+			if (!Writes.isMcpUndoName(name)) {
+				throw new ToolException("The last change ('" + name + "') was not made " +
+					"through MCP, so it is not undone. Undo it in Ghidra if that is intended.");
+			}
 			p.undo();
-		}
-		catch (Exception e) {
-			throw new ToolException("Undo failed: " + e.getMessage());
-		}
-		Map<String, Object> out = new LinkedHashMap<>();
-		out.put("undone", name);
-		out.put("next_undo", p.canUndo() ? p.getUndoName() : null);
-		return ToolResult.json(out);
+			Map<String, Object> out = new LinkedHashMap<>();
+			out.put("undone", name);
+			out.put("next_undo", p.canUndo() ? p.getUndoName() : null);
+			return ToolResult.json(out);
+		});
 	}
 
 	private static ToolResult save(Program p, ToolArgs args) {
@@ -476,12 +475,10 @@ public final class WriteTools {
 			throw new ToolException(p.getDomainFile().getPathname() + " cannot be saved " +
 				"(read-only, or not checked out from the shared repository).");
 		}
-		try {
+		Writes.exclusive(p, "Save", () -> {
 			p.save(args.string("description", "Saved by BangerMCP"), TaskMonitor.DUMMY);
-		}
-		catch (Exception e) {
-			throw new ToolException("Save failed: " + e.getMessage());
-		}
+			return null;
+		});
 		return ToolResult.json(Map.of("saved", true, "path", p.getDomainFile().getPathname()));
 	}
 }

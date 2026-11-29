@@ -277,16 +277,15 @@ public final class VtTools {
 	}
 
 	private static ToolResult saveSession(VTSessionDB s) {
-		try {
+		// The session and its destination share transactions; save neither mid-edit.
+		Writes.exclusive(s, "Save", () -> {
 			s.save();
 			Program dst = s.getDestinationProgram();
 			if (dst.isChanged() && dst.getDomainFile().canSave()) {
 				dst.save("BangerMCP version tracking", TaskMonitor.DUMMY);
 			}
-		}
-		catch (Exception e) {
-			throw new ToolException("Save failed: " + e.getMessage());
-		}
+			return null;
+		});
 		return ToolResult.json(Map.of("saved", s.getDomainFile().getPathname()));
 	}
 
