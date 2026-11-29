@@ -45,12 +45,24 @@ public final class ProgramResolver implements AutoCloseable, ProjectScoped {
 			return defaultProgram();
 		}
 		String n = name.trim();
+		// A path names one program. A bare file name may match several (two builds of
+		// game.exe in different folders), and picking one of them would edit the wrong one.
+		List<DomainFile> byName = new ArrayList<>();
+		Program only = null;
 		for (Program p : openPrograms()) {
-			if (matches(p.getDomainFile(), n)) {
+			DomainFile df = p.getDomainFile();
+			if (df.getPathname().equalsIgnoreCase(n)) {
 				return p;
 			}
+			if (df.getName().equalsIgnoreCase(n)) {
+				byName.add(df);
+				only = p;
+			}
 		}
-		return open(findFile(n));
+		if (byName.size() > 1) {
+			throw ambiguous(n, byName);
+		}
+		return only != null ? only : open(findFile(n));
 	}
 
 	/** Programs open in tools plus those opened by this resolver. */
@@ -141,10 +153,17 @@ public final class ProgramResolver implements AutoCloseable, ProjectScoped {
 			throw new ToolException("No program '" + name + "' in project " + project.getName() +
 				". Use list_programs to see the available paths.");
 		}
+		throw ambiguous(name, hits);
+	}
+
+	private static ToolException ambiguous(String name, List<DomainFile> hits) {
 		StringBuilder sb =
 			new StringBuilder("'" + name + "' matches several programs; pass the full path:");
-		hits.forEach(df -> sb.append("\n  ").append(df.getPathname()));
-		throw new ToolException(sb.toString());
+		hits.stream()
+				.map(DomainFile::getPathname)
+				.sorted()
+				.forEach(path -> sb.append("\n  ").append(path));
+		return new ToolException(sb.toString());
 	}
 
 	private static void collect(DomainFolder folder, String name, List<DomainFile> out) {
