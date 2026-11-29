@@ -985,6 +985,9 @@ public final class VtTools {
 		if (cross != null) {
 			out.put("cross_architecture", true);
 			out.put("types_ported", cross.porter().composites());
+			if (!cross.porter().collisions().isEmpty()) {
+				out.put("type_collisions", cross.porter().collisions());
+			}
 		}
 		out.put("problems", problems.size() > 50 ? problems.subList(0, 50) : problems);
 		out.put("next", "Save with vt_save_session to keep the destination changes.");

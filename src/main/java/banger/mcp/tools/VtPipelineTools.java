@@ -134,7 +134,10 @@ public final class VtPipelineTools {
 				"pointers become destination-sized; nested and pointed-to types are ported too. " +
 				"Reports each composite's size and moved fields, and flags pointer-sized unknown " +
 				"fields and source layouts that are not natural. Types that already exist in the " +
-				"destination are kept unless overwrite is set. Use dry_run to see the result first.",
+				"destination are kept unless overwrite is set. A different kind of type at the " +
+				"same path (an enum where a struct is ported) is kept too: the ported type is " +
+				"added as '<name>.conflict' and listed under collisions. Use dry_run to see the " +
+				"result first.",
 			Schema.object()
 					.string("session",
 						"Session whose programs to use (default: the only open one).")

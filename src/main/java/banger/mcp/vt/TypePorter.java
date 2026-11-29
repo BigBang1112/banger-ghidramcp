@@ -50,6 +50,11 @@ import ghidra.program.model.listing.Program;
  * padding) is ported anyway and flagged. Pointer-sized unknown fields ({@code undefined8} on
  * x86-64) are kept as they are and flagged, since they may be pointers. Must run inside a
  * transaction on the destination.
+ * <p>
+ * Without {@code overwrite} nothing in the destination is replaced. A destination type of the
+ * same kind is kept and used. A different kind of type at the same path (an enum or typedef
+ * where a structure is ported) is a collision: the destination type stays, the ported type is
+ * added under Ghidra's conflict name ({@code Name.conflict}), and the collision is reported.
  */
 public final class TypePorter {
 
@@ -67,6 +72,7 @@ public final class TypePorter {
 	private final Set<DataType> filled = new HashSet<>();
 	private final List<Map<String, Object>> report = new ArrayList<>();
 	private final List<String> kept = new ArrayList<>();
+	private final List<Map<String, Object>> collisions = new ArrayList<>();
 
 	public TypePorter(Program src, Program dst, boolean overwrite) {
 		this.src = src;
@@ -143,6 +149,7 @@ public final class TypePorter {
 		out.put("ported", top);
 		out.put("composites", report);
 		out.put("kept_existing", kept);
+		out.put("collisions", collisions);
 		out.put("types_touched", ported.size());
 		return out;
 	}
@@ -157,6 +164,11 @@ public final class TypePorter {
 	/** Composites laid out so far: their sizes, moved fields and flags. */
 	public List<Map<String, Object>> composites() {
 		return report;
+	}
+
+	/** Destination types of another kind that were in the way, and were kept. */
+	public List<Map<String, Object>> collisions() {
+		return collisions;
 	}
 
 	private void fillAll() {
@@ -202,7 +214,12 @@ public final class TypePorter {
 		}
 		else {
 			DataType existing = existing(t);
-			if (existing != null && !overwrite) {
+			boolean sameKind = existing != null && kind(existing).equals(kind(t));
+			// Replace only what overwrite authorizes; a collision is added under a new name.
+			boolean collides = existing != null && !sameKind && !overwrite;
+			DataTypeConflictHandler handler = collides ? DataTypeConflictHandler.DEFAULT_HANDLER
+					: DataTypeConflictHandler.REPLACE_HANDLER;
+			if (sameKind && !overwrite) {
 				kept.add(existing.getPathName());
 				out = existing;
 			}
@@ -210,7 +227,7 @@ public final class TypePorter {
 				DataType base = map(td.getDataType());
 				out =
 					dtm.resolve(new TypedefDataType(td.getCategoryPath(), td.getName(), base, dtm),
-						DataTypeConflictHandler.REPLACE_HANDLER);
+						handler);
 			}
 			else if (t instanceof FunctionDefinition fd) {
 				FunctionDefinitionDataType f =
@@ -225,11 +242,15 @@ public final class TypePorter {
 				f.setVarArgs(fd.hasVarArgs());
 				f.setNoReturn(fd.hasNoReturn());
 				// The calling convention is not ported: it is architecture specific.
-				out = dtm.resolve(f, DataTypeConflictHandler.REPLACE_HANDLER);
+				out = dtm.resolve(f, handler);
 			}
 			else {
+				// resolve() also adds what t uses: replace those only with overwrite, too.
 				out = dtm.resolve(t, overwrite ? DataTypeConflictHandler.REPLACE_HANDLER
 						: DataTypeConflictHandler.DEFAULT_HANDLER);
+			}
+			if (collides) {
+				collision(t, existing, out);
 			}
 		}
 		ported.put(t, out);
@@ -237,8 +258,9 @@ public final class TypePorter {
 	}
 
 	/**
-	 * The destination's version of a type: same path, or else the only type of that name in
-	 * any category (debug info puts types under a per-file category such as "/game_x86.pdb").
+	 * The destination's version of a type: whatever is at the same path (which may be another
+	 * kind of type: a collision), or else the only type of that name and kind in any category
+	 * (debug info puts types under a per-file category such as "/game_x86.pdb").
 	 */
 	private DataType existing(DataType t) {
 		DataType same = dtm.getDataType(t.getCategoryPath(), t.getName());
@@ -247,22 +269,23 @@ public final class TypePorter {
 		}
 		List<DataType> named = new ArrayList<>();
 		dtm.findDataTypes(t.getName(), named);
-		named.removeIf(d -> d instanceof BuiltInDataType ||
-			(d instanceof Composite) != (t instanceof Composite));
+		named.removeIf(d -> d instanceof BuiltInDataType || !kind(d).equals(kind(t)));
 		return named.size() == 1 ? named.get(0) : null;
 	}
 
 	/** An empty destination composite to fill later (or the existing one, kept). */
 	private DataType shell(Composite c) {
 		DataType existing = existing(c);
-		if (existing instanceof Composite e && !overwrite && !e.isNotYetDefined()) {
+		boolean sameKind = existing != null && kind(existing).equals(kind(c));
+		if (sameKind && !overwrite && !((Composite) existing).isNotYetDefined()) {
 			kept.add(existing.getPathName());
 			ported.put(c, existing);
 			return existing;
 		}
 		Composite target;
-		if (existing instanceof Composite e && (e instanceof Union) == (c instanceof Union)) {
-			target = e;
+		if (sameKind) {
+			// With overwrite, or a placeholder that was never defined: fill it in place.
+			target = (Composite) existing;
 			if (target instanceof Structure s) {
 				s.deleteAll();
 			}
@@ -276,11 +299,57 @@ public final class TypePorter {
 			Composite fresh = c instanceof Union
 					? new UnionDataType(c.getCategoryPath(), c.getName(), dtm)
 					: new StructureDataType(c.getCategoryPath(), c.getName(), 0, dtm);
-			target = (Composite) dtm.resolve(fresh, DataTypeConflictHandler.REPLACE_HANDLER);
+			// Something else at this path (an enum, a typedef, the other composite kind) is
+			// replaced only with overwrite; otherwise the port is added as Name.conflict.
+			boolean collides = existing != null && !overwrite;
+			target = (Composite) dtm.resolve(fresh,
+				collides ? DataTypeConflictHandler.DEFAULT_HANDLER
+						: DataTypeConflictHandler.REPLACE_HANDLER);
+			if (collides) {
+				collision(c, existing, target);
+			}
 		}
 		ported.put(c, target);
 		shells.put(c, target);
 		return target;
+	}
+
+	/** Records that {@code existing} was in the way and kept; the port went to {@code as}. */
+	private void collision(DataType source, DataType existing, DataType as) {
+		Map<String, Object> m = new LinkedHashMap<>();
+		m.put("path", existing.getPathName());
+		m.put("destination_kind", kind(existing));
+		m.put("source_kind", kind(source));
+		m.put("ported_as", as.getPathName());
+		m.put("note", "The destination's " + kind(existing) + " was kept. Pass overwrite to " +
+			"replace it with the " + kind(source) + ".");
+		collisions.add(m);
+	}
+
+	/** What kind of type this is, for deciding whether a destination type is its counterpart. */
+	static String kind(DataType t) {
+		if (t instanceof Union) {
+			return "union";
+		}
+		if (t instanceof Structure) {
+			return "struct";
+		}
+		if (t instanceof TypeDef) {
+			return "typedef";
+		}
+		if (t instanceof Enum) {
+			return "enum";
+		}
+		if (t instanceof FunctionDefinition) {
+			return "function definition";
+		}
+		if (t instanceof Pointer) {
+			return "pointer";
+		}
+		if (t instanceof Array) {
+			return "array";
+		}
+		return t.getClass().getSimpleName();
 	}
 
 	private void fill(DataType source) {
