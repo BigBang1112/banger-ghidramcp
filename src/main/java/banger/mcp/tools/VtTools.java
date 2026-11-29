@@ -133,7 +133,7 @@ public final class VtTools {
 						"Correlator options to override, by name, e.g. {\"Minimum Function Size\": 10}.")
 					.bool("exclude_accepted",
 						"Skip functions/data already accepted (default true).")
-					.integer("wait_seconds", "Wait up to this long for the job (0-60, default 30).")
+					.integer("wait_seconds", Jobs.WAIT_DOC)
 					.required("correlator")
 					.build(),
 			ToolDef.Hints.WRITE, args -> runCorrelator(ctx, args)));
@@ -371,7 +371,7 @@ public final class VtTools {
 				return r;
 			});
 		});
-		int wait = Math.clamp(args.integer("wait_seconds", 30), 0, 60);
+		int wait = Jobs.waitSeconds(args.integer("wait_seconds", Jobs.DEFAULT_WAIT_SECONDS));
 		return ToolResult.json(ctx.jobs().await(job.id(), wait).describe());
 	}
 

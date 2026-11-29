@@ -9,6 +9,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.function.BiPredicate;
 
+import banger.mcp.ghidra.Jobs;
 import banger.mcp.ghidra.Writes;
 import banger.mcp.server.ToolException;
 import ghidra.feature.vt.api.BSimProgramCorrelatorFactory;
@@ -72,6 +73,9 @@ public final class SymbolsFirstPipeline {
 	private VtOps.NameIndex srcNames;
 	private VtOps.NameIndex dstNames;
 	private final List<Map<String, Object>> steps = new ArrayList<>();
+	/** Names of the steps this run will take, in order. */
+	private final List<String> plan = new ArrayList<>();
+	private TaskMonitor monitor = TaskMonitor.DUMMY;
 
 	public SymbolsFirstPipeline(VTSessionDB session, Options options) {
 		this.s = session;
@@ -89,6 +93,21 @@ public final class SymbolsFirstPipeline {
 		Profile profile = opt.profile() != Profile.AUTO ? opt.profile()
 				: Preflight.isCrossArchitecture(src, dst) ? Profile.CROSS_ARCH : Profile.SAME_ARCH;
 		boolean cross = profile == Profile.CROSS_ARCH;
+		this.monitor = monitor;
+		plan.addAll(List.of("mangled_names", "normalized_names"));
+		if (!cross) {
+			plan.addAll(List.of("exact_bytes", "exact_instructions", "exact_mnemonics"));
+		}
+		plan.addAll(List.of("vtable_slots", "string_references"));
+		if (opt.includeData()) {
+			plan.add("exact_data");
+		}
+		plan.addAll(List.of("references", "implied"));
+		if (opt.bsim()) {
+			plan.add("bsim_candidates");
+		}
+		plan.add("conflicts");
+		Jobs.detail(monitor, "steps_planned", List.copyOf(plan));
 		monitor.setMessage("Indexing names");
 		srcNames = new VtOps.NameIndex(src, monitor);
 		dstNames = new VtOps.NameIndex(dst, monitor);
@@ -168,8 +187,7 @@ public final class SymbolsFirstPipeline {
 	private void step(String name, VTProgramCorrelatorFactory f, VTOptions opts,
 			BiPredicate<VTMatch, VTAssociation> accept, TaskMonitor monitor)
 			throws CancelledException {
-		monitor.checkCancelled();
-		monitor.setMessage("Step " + name + ": " + f.getName());
+		String label = begin(name, f.getName(), monitor);
 		long t = System.currentTimeMillis();
 		int[] counts = new int[2];
 		Writes.run(s, "pipeline " + name, () -> {
@@ -196,31 +214,38 @@ public final class SymbolsFirstPipeline {
 					}
 				}
 			}
+			committing(label, monitor);
 			return null;
 		});
 		record(name, f.getName(), counts[0], counts[1], t);
 	}
 
 	private void implied(TaskMonitor monitor) throws CancelledException {
-		monitor.checkCancelled();
-		monitor.setMessage("Step implied: voting");
+		String label = begin("implied", "voting", monitor);
 		long t = System.currentTimeMillis();
 		int[] counts = new int[2];
 		Writes.run(s, "pipeline implied", () -> {
 			AddressCorrelatorManager corr = new AddressCorrelatorManager(() -> s);
+			List<VTAssociation> accepted = new ArrayList<>();
 			for (VTAssociation a : s.getAssociationManager().getAssociations()) {
-				monitor.checkCancelled();
-				if (a.getStatus() != VTAssociationStatus.ACCEPTED ||
-					a.getType() != VTAssociationType.FUNCTION) {
-					continue;
+				if (a.getStatus() == VTAssociationStatus.ACCEPTED &&
+					a.getType() == VTAssociationType.FUNCTION) {
+					accepted.add(a);
 				}
+			}
+			// One vote per accepted function pair: report it, the step can take minutes.
+			monitor.initialize(accepted.size());
+			for (VTAssociation a : accepted) {
+				monitor.checkCancelled();
 				Function sf = src.getFunctionManager().getFunctionAt(a.getSourceAddress());
 				Function df = dst.getFunctionManager().getFunctionAt(a.getDestinationAddress());
 				if (sf != null && df != null) {
 					ImpliedMatchUtils.updateImpliedMatchForAcceptedAssocation(sf, df, s, corr,
 						monitor);
 				}
+				monitor.incrementProgress(1);
 			}
+			monitor.setMessage(label + ": accepting");
 			VTMatchSet implied = s.getImpliedMatchSet();
 			counts[0] = implied.getMatchCount();
 			if (opt.autoAccept()) {
@@ -233,6 +258,7 @@ public final class SymbolsFirstPipeline {
 					}
 				}
 			}
+			committing(label, monitor);
 			return null;
 		});
 		record("implied", "Implied Match (votes >= " + opt.minImpliedVotes() + ")", counts[0],
@@ -243,8 +269,7 @@ public final class SymbolsFirstPipeline {
 		if (!opt.bsim()) {
 			return;
 		}
-		monitor.checkCancelled();
-		monitor.setMessage("Step bsim: proposals for what is left");
+		String label = begin("bsim_candidates", "proposals for what is left", monitor);
 		long t = System.currentTimeMillis();
 		int[] counts = new int[1];
 		BSimProgramCorrelatorFactory f = new BSimProgramCorrelatorFactory();
@@ -253,6 +278,7 @@ public final class SymbolsFirstPipeline {
 				// Whole programs: BSim needs the accepted functions as seeds for its neighborhoods.
 				VTMatchSet ms = VtOps.correlate(s, f, null, false, monitor);
 				counts[0] = ms.getMatchCount();
+				committing(label, monitor);
 				return null;
 			});
 			record("bsim_candidates", f.getName() + " (proposals only)", counts[0], 0, t);
@@ -263,12 +289,12 @@ public final class SymbolsFirstPipeline {
 			}
 			record("bsim_candidates", f.getName() + " (proposals only)", 0, 0, t);
 			steps.get(steps.size() - 1).put("error", e.getMessage());
+			publishSteps();
 		}
 	}
 
 	private void resolveConflicts(TaskMonitor monitor) throws CancelledException {
-		monitor.checkCancelled();
-		monitor.setMessage("Step conflicts");
+		String label = begin("conflicts", "conflict resolution", monitor);
 		long t = System.currentTimeMillis();
 		int[] counts = new int[2];
 		if (!opt.autoAccept()) {
@@ -295,6 +321,7 @@ public final class SymbolsFirstPipeline {
 					counts[1] += tryAccept(group.get(0));
 				}
 			}
+			committing(label, monitor);
 			return null;
 		});
 		record("conflicts", "(conflict resolution)", counts[0], counts[1], t);
@@ -341,6 +368,36 @@ public final class SymbolsFirstPipeline {
 		m.put("accepted", accepted);
 		m.put("seconds", Math.round((System.currentTimeMillis() - t0) / 100.0) / 10.0);
 		steps.add(m);
+		publishSteps();
+	}
+
+	/**
+	 * Starts a planned step: job_status shows it as step i of n. Returns its label for the
+	 * monitor messages of the step.
+	 */
+	private String begin(String name, String what, TaskMonitor monitor)
+			throws CancelledException {
+		monitor.checkCancelled();
+		int index = plan.indexOf(name) + 1;
+		String label = "Step " + index + "/" + plan.size() + " " + name;
+		monitor.setMessage(label + ": " + what);
+		Jobs.detail(monitor, "step", name);
+		Jobs.detail(monitor, "step_index", index);
+		Jobs.detail(monitor, "step_count", plan.size());
+		return label;
+	}
+
+	/**
+	 * The step's work is done and its transaction is about to commit, which for a big step
+	 * can take a while without reporting anything.
+	 */
+	private static void committing(String label, TaskMonitor monitor) {
+		monitor.setMessage(label + ": committing");
+	}
+
+	/** Lets job_status show the finished steps while the pipeline still runs. */
+	private void publishSteps() {
+		Jobs.detail(monitor, "steps_done", steps.stream().map(LinkedHashMap::new).toList());
 	}
 
 	private int count(VTAssociationType type) {

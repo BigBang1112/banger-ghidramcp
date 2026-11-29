@@ -1,6 +1,7 @@
 package banger.mcp.ghidra;
 
 import java.awt.EventQueue;
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -37,6 +38,8 @@ import ghidra.framework.model.TransactionInfo.Status;
  * <li>MCP writes take a lock on every object in the transaction group, so two MCP writes that
  * would share a transaction run one after the other. A call made from inside {@link #run} on
  * the same thread (a batch running its operations) joins the outer transaction on purpose.
+ * <li>An object a running job has written to stays the job's until the job ends. Other writes
+ * to it fail at once, with a message naming the job, rather than waiting.
  * <li>A write never joins a transaction someone else opened (a Ghidra UI action, auto-analysis,
  * a script). It waits for that transaction to end first.
  * <li>If someone joins an MCP transaction while it is open, and their part fails, the whole
@@ -65,6 +68,18 @@ public final class Writes {
 		final ReentrantLock lock = new ReentrantLock(true);
 		/** What the outermost holder is doing, for the "busy" message of a waiting writer. */
 		volatile String activity;
+		/**
+		 * The job that last wrote here. It keeps the object until it ends, also between its
+		 * steps, so other writers are refused at once instead of slipping in between steps or
+		 * waiting until the client gives up on the call.
+		 */
+		volatile WeakReference<Jobs.Job> job;
+
+		Jobs.Job runningJob() {
+			WeakReference<Jobs.Job> ref = job;
+			Jobs.Job j = ref == null ? null : ref.get();
+			return j != null && j.isRunning() ? j : null;
+		}
 	}
 
 	private static final AtomicLong NEXT_ORDER = new AtomicLong();
@@ -206,14 +221,22 @@ public final class Writes {
 			List<Gate> held = new ArrayList<>();
 			boolean done = false;
 			try {
+				Jobs.Job self = Jobs.current();
 				for (Gate g : gates) {
+					Jobs.Job owner = g.runningJob();
+					if (owner != null && owner != self) {
+						throw busy(obj, owner);
+					}
 					long left = Math.max(0, deadline - System.currentTimeMillis());
 					if (!g.lock.tryLock(left, TimeUnit.MILLISECONDS)) {
-						throw busy(obj, g.activity);
+						owner = g.runningJob();
+						throw owner != null && owner != self ? busy(obj, owner)
+								: busy(obj, g.activity);
 					}
 					held.add(g);
 					if (g.lock.getHoldCount() == 1) {
 						g.activity = activity;
+						g.job = self == null ? null : new WeakReference<>(self);
 					}
 				}
 				if (group.equals(group(obj))) {
@@ -344,6 +367,16 @@ public final class Writes {
 				: "'" + activity.replace('\n', ' ') + "'";
 		return new ToolException(obj.getName() + " is busy with " + what +
 			", so this change was not made. Try again when it has finished.");
+	}
+
+	/** The object belongs to a running job: say which, and how to wait for it or stop it. */
+	private static ToolException busy(DomainObject obj, Jobs.Job job) {
+		return new ToolException(obj.getName() + " is being changed by " + job.id() + " (" +
+			job.name() + ", " + job.activity() + ", running for " +
+			Math.round(job.elapsedSeconds()) + " s), so this change was not made. Wait for " +
+			"it with job_status {\"job_id\": \"" + job.id() + "\", \"wait_seconds\": " +
+			Jobs.MAX_WAIT_SECONDS + "} and try again when it is done, or stop it with " +
+			"job_cancel.");
 	}
 
 	private static String message(Throwable e) {

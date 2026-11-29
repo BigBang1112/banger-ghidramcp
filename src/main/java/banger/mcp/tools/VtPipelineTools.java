@@ -75,7 +75,7 @@ public final class VtPipelineTools {
 					.choice("profile",
 						"auto (default: cross_arch when the languages differ), same_arch or cross_arch.",
 						"auto", "same_arch", "cross_arch")
-					.integer("wait_seconds", "Wait up to this long for the job (0-60, default 45).")
+					.integer("wait_seconds", Jobs.WAIT_DOC)
 					.build(),
 			ToolDef.Hints.WRITE, args -> runPipeline(ctx, args)));
 
@@ -94,7 +94,7 @@ public final class VtPipelineTools {
 					.bool("include_diffs",
 						"Include each changed function's normalized decompiler diff (json only, default false).")
 					.bool("include_thunks", "Count thunks too (default false).")
-					.integer("wait_seconds", "Wait up to this long for the job (0-60, default 45).")
+					.integer("wait_seconds", Jobs.WAIT_DOC)
 					.build(),
 			ToolDef.Hints.READ_ONLY, args -> diffReport(ctx, args)));
 
@@ -108,7 +108,7 @@ public final class VtPipelineTools {
 					.string("session", "Session to audit (its programs are evaluated).")
 					.string("source", "Source program (instead of session).")
 					.string("destination", "Destination program (instead of session).")
-					.integer("wait_seconds", "Wait up to this long for the job (0-60, default 45).")
+					.integer("wait_seconds", Jobs.WAIT_DOC)
 					.build(),
 			ToolDef.Hints.READ_ONLY, args -> {
 				VTSessionDB s =
@@ -122,7 +122,9 @@ public final class VtPipelineTools {
 						.submit("vt_quality_report",
 							monitor -> QualityReport.build(p[0], p[1], s, monitor));
 				return ToolResult.json(ctx.jobs()
-						.await(job.id(), Math.clamp(args.integer("wait_seconds", 45), 0, 60))
+						.await(job.id(),
+							Jobs.waitSeconds(
+								args.integer("wait_seconds", Jobs.DEFAULT_WAIT_SECONDS)))
 						.describe());
 			}));
 
@@ -222,7 +224,8 @@ public final class VtPipelineTools {
 				.submit("vt_run_pipeline: " + s.getName(),
 					monitor -> new SymbolsFirstPipeline(session, opt).run(monitor));
 		return ToolResult.json(ctx.jobs()
-				.await(job.id(), Math.clamp(args.integer("wait_seconds", 45), 0, 60))
+				.await(job.id(),
+					Jobs.waitSeconds(args.integer("wait_seconds", Jobs.DEFAULT_WAIT_SECONDS)))
 				.describe());
 	}
 
@@ -243,7 +246,9 @@ public final class VtPipelineTools {
 			return out;
 		});
 		Jobs.Job done =
-			ctx.jobs().await(job.id(), Math.clamp(args.integer("wait_seconds", 45), 0, 60));
+			ctx.jobs()
+					.await(job.id(),
+						Jobs.waitSeconds(args.integer("wait_seconds", Jobs.DEFAULT_WAIT_SECONDS)));
 		if (markdown && done.state() == Jobs.State.DONE && done.result() instanceof Map<?, ?> r) {
 			// Plain markdown reads better than JSON-escaped markdown.
 			return ToolResult.text(String.valueOf(r.get("markdown")));

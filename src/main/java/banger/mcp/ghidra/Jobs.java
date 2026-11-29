@@ -29,6 +29,22 @@ public final class Jobs implements AutoCloseable {
 	private static final Logger LOG = LogManager.getLogger(Jobs.class);
 	private static final int KEEP_FINISHED = 50;
 
+	/**
+	 * Longest a tool call waits for a job. Some MCP clients give up on a tool call after 60
+	 * seconds and report the server as unresponsive, so waits stay well below that and the
+	 * caller polls again.
+	 */
+	public static final int MAX_WAIT_SECONDS = 25;
+	/** How long a tool that starts a job waits for it by default. */
+	public static final int DEFAULT_WAIT_SECONDS = 20;
+	/** Description of the wait_seconds argument of tools that start a job. */
+	public static final String WAIT_DOC = "Wait up to this long for the job (0-" +
+		MAX_WAIT_SECONDS + ", default " + DEFAULT_WAIT_SECONDS + "). If it is still running, " +
+		"poll job_status with the returned job_id.";
+
+	/** The job whose work runs on the current thread, if any. */
+	private static final ThreadLocal<Job> CURRENT = new ThreadLocal<>();
+
 	public enum State {
 		RUNNING, DONE, FAILED, CANCELLED
 	}
@@ -38,19 +54,57 @@ public final class Jobs implements AutoCloseable {
 		Object run(TaskMonitor monitor) throws Exception;
 	}
 
-	/** Records what Ghidra code reports through the monitor. */
+	/**
+	 * Records what Ghidra code reports through the monitor, and when it last did so. Running
+	 * code checks its monitor often, so the time since the last call tells a slow job from a
+	 * stuck one.
+	 */
 	public static final class Monitor extends TaskMonitorAdapter {
 		private volatile String message = "";
 		private volatile long progress;
 		private volatile long maximum;
+		private volatile long lastActivity = System.currentTimeMillis();
+		/** Live state the job publishes (current step, steps done), shown while it runs. */
+		private final Map<String, Object> details = new LinkedHashMap<>();
 
 		Monitor() {
 			super(true);
 		}
 
+		private void touch() {
+			lastActivity = System.currentTimeMillis();
+		}
+
+		synchronized void detail(String key, Object value) {
+			details.put(key, value);
+			touch();
+		}
+
+		synchronized Map<String, Object> details() {
+			return new LinkedHashMap<>(details);
+		}
+
+		/** Whether a cancel was requested; unlike isCancelled, not counted as activity. */
+		boolean cancelRequested() {
+			return super.isCancelled();
+		}
+
+		@Override
+		public boolean isCancelled() {
+			touch();
+			return super.isCancelled();
+		}
+
+		@Override
+		public void checkCancelled() throws CancelledException {
+			touch();
+			super.checkCancelled();
+		}
+
 		@Override
 		public void setMessage(String m) {
 			message = m == null ? "" : m;
+			touch();
 		}
 
 		@Override
@@ -61,11 +115,13 @@ public final class Jobs implements AutoCloseable {
 		@Override
 		public void setProgress(long value) {
 			progress = value;
+			touch();
 		}
 
 		@Override
 		public void incrementProgress(long amount) {
 			progress += amount;
+			touch();
 		}
 
 		@Override
@@ -77,11 +133,13 @@ public final class Jobs implements AutoCloseable {
 		public void initialize(long max) {
 			maximum = max;
 			progress = 0;
+			touch();
 		}
 
 		@Override
 		public void setMaximum(long max) {
 			maximum = max;
+			touch();
 		}
 
 		@Override
@@ -118,19 +176,50 @@ public final class Jobs implements AutoCloseable {
 			return result;
 		}
 
-		/** Status for job_status: always id/name/state/elapsed, then progress or result. */
+		public String name() {
+			return name;
+		}
+
+		public boolean isRunning() {
+			return state == State.RUNNING;
+		}
+
+		public double elapsedSeconds() {
+			long end = finished > 0 ? finished : System.currentTimeMillis();
+			return Math.round((end - started) / 100.0) / 10.0;
+		}
+
+		/** What the job is doing now: its current step if it reports one, else its message. */
+		public String activity() {
+			Object step = monitor.details().get("step");
+			return step != null ? "step " + step : monitor.getMessage();
+		}
+
+		/**
+		 * Status for job_status: always id/name/state/elapsed, then progress or result. A
+		 * running job whose cancel was requested reports state "cancelling" until it stops.
+		 */
 		public Map<String, Object> describe() {
 			Map<String, Object> m = new LinkedHashMap<>();
 			m.put("job_id", id);
 			m.put("name", name);
-			m.put("state", state.name().toLowerCase(Locale.ROOT));
-			long end = finished > 0 ? finished : System.currentTimeMillis();
-			m.put("elapsed_seconds", Math.round((end - started) / 100.0) / 10.0);
+			boolean cancelling = state == State.RUNNING && monitor.cancelRequested();
+			m.put("state", cancelling ? "cancelling" : state.name().toLowerCase(Locale.ROOT));
+			m.put("elapsed_seconds", elapsedSeconds());
 			if (state == State.RUNNING) {
 				m.put("message", monitor.getMessage());
 				if (monitor.getMaximum() > 0) {
 					m.put("progress", monitor.getProgress() + "/" + monitor.getMaximum());
 				}
+				m.put("seconds_since_activity",
+					Math.round((System.currentTimeMillis() - monitor.lastActivity) / 100.0) / 10.0);
+				m.putAll(monitor.details());
+				m.put("next", cancelling
+						? "Stopping at its next check; the step in progress is rolled back, " +
+							"finished steps stay. Poll job_status until the state is cancelled."
+						: "Still working. Call job_status again with wait_seconds (up to " +
+							MAX_WAIT_SECONDS + "). Long steps are normal, and committing a " +
+							"large step can show no activity for a minute or more.");
 			}
 			if (error != null) {
 				m.put("error", error);
@@ -155,6 +244,7 @@ public final class Jobs implements AutoCloseable {
 		jobs.put(job.id, job);
 		trim();
 		job.future = executor.submit(() -> {
+			CURRENT.set(job);
 			try {
 				job.result = work.run(job.monitor);
 				job.state = job.monitor.isCancelled() ? State.CANCELLED : State.DONE;
@@ -171,6 +261,7 @@ public final class Jobs implements AutoCloseable {
 				}
 			}
 			finally {
+				CURRENT.remove();
 				job.finished = System.currentTimeMillis();
 				synchronized (job) {
 					job.notifyAll();
@@ -180,11 +271,32 @@ public final class Jobs implements AutoCloseable {
 		return job;
 	}
 
+	/** The job whose work runs on this thread, or null for an ordinary request. */
+	public static Job current() {
+		return CURRENT.get();
+	}
+
+	/**
+	 * Publishes live state of the job that owns {@code monitor}, which job_status shows while it
+	 * runs. Does nothing for other monitors, so the same code also runs outside a job.
+	 */
+	public static void detail(TaskMonitor monitor, String key, Object value) {
+		if (monitor instanceof Monitor m) {
+			m.detail(key, value);
+		}
+	}
+
+	/** A requested wait, limited to {@link #MAX_WAIT_SECONDS}. */
+	public static int waitSeconds(int requested) {
+		return Math.clamp(requested, 0, MAX_WAIT_SECONDS);
+	}
+
 	public synchronized Job get(String id) {
 		Job j = jobs.get(id);
 		if (j == null) {
-			throw new ToolException(
-				"No job '" + id + "'. Finished jobs are kept for a while only; see list_jobs.");
+			throw new ToolException("No job '" + id + "'. Finished jobs are kept for a while " +
+				"only, and none survive a Ghidra restart; call job_status without job_id to " +
+				"list them.");
 		}
 		return j;
 	}

@@ -18,13 +18,17 @@ public final class JobTools {
 
 	public static void register(ToolRegistry registry, GhidraContext ctx) {
 		registry.register(new ToolDef("job_status", "Job status",
-			"Progress of a background job (state running/done/failed/cancelled, message, " +
-				"progress) and, once done, its result. Pass wait_seconds to wait for completion " +
-				"instead of polling. Without job_id, lists recent jobs.",
+			"Progress of a background job (state running/cancelling/done/failed/cancelled, " +
+				"message, progress, current step) and, once done, its result. Pass wait_seconds " +
+				"to wait for completion, and call again while it is still running: version " +
+				"tracking jobs can take many minutes. seconds_since_activity is how long ago the " +
+				"job last reported; a job is not stuck just because its message stays the same. " +
+				"Without job_id, lists recent jobs.",
 			Schema.object()
 					.string("job_id", "Id returned by the tool that started the job.")
 					.integer("wait_seconds",
-						"Wait up to this long for the job to finish (0-60, default 0).")
+						"Wait up to this long for the job to finish (0-" + Jobs.MAX_WAIT_SECONDS +
+							", default 0).")
 					.build(),
 			ToolDef.Hints.READ_ONLY, args -> {
 				if (!args.has("job_id")) {
@@ -35,13 +39,15 @@ public final class JobTools {
 					}).toList();
 					return ToolResult.json(Map.of("jobs", rows));
 				}
-				int wait = Math.clamp(args.integer("wait_seconds", 0), 0, 60);
+				int wait = Jobs.waitSeconds(args.integer("wait_seconds", 0));
 				Jobs.Job j = ctx.jobs().await(args.requireString("job_id"), wait);
 				return ToolResult.json(j.describe());
 			}));
 
 		registry.register(new ToolDef("job_cancel", "Cancel job",
-			"Asks a running job to stop. Work already committed stays.",
+			"Asks a running job to stop. It reports state cancelling until it reaches its next " +
+				"check, then cancelled. Work already committed stays: for vt_run_pipeline, every " +
+				"finished step; the step in progress is rolled back.",
 			Schema.object().string("job_id", "The job to cancel.").required("job_id").build(),
 			new ToolDef.Hints(true, false, true), args -> {
 				ctx.jobs().cancel(args.requireString("job_id"));

@@ -16,6 +16,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
+import banger.mcp.ghidra.Jobs;
 import banger.mcp.ghidra.Writes;
 import banger.mcp.server.ToolException;
 import ghidra.feature.vt.api.db.VTSessionDB;
@@ -102,6 +103,44 @@ class WritesConcurrencyIT {
 		ExecutionException e =
 			assertThrows(ExecutionException.class, () -> f.get(30, TimeUnit.SECONDS));
 		return e.getCause();
+	}
+
+	@Test
+	void aRunningJobKeepsItsProgramBetweenSteps() throws Exception {
+		try (Jobs jobs = new Jobs()) {
+			CountDownLatch stepDone = new CountDownLatch(1);
+			CountDownLatch next = new CountDownLatch(1);
+			Jobs.Job job = jobs.submit("test job", monitor -> {
+				Writes.run(p, "step 1", () -> comment(p, a1, "step 1"));
+				stepDone.countDown();
+				await(next);
+				Writes.run(p, "step 2", () -> comment(p, a1, "step 2"));
+				return null;
+			});
+			await(stepDone);
+
+			// Between the job's steps nothing is locked, but the program is still the job's:
+			// another writer is refused at once, told which job to wait for.
+			long t = System.currentTimeMillis();
+			ToolException e = assertThrows(ToolException.class,
+				() -> Writes.run(p, "other", () -> comment(p, a2, "other")));
+			assertTrue(System.currentTimeMillis() - t < 5_000, "refused without waiting");
+			assertTrue(e.getMessage().contains(job.id()), e.getMessage());
+			assertTrue(e.getMessage().contains("job_status"), e.getMessage());
+			assertNull(eol(p, a2));
+
+			var status = job.describe();
+			assertEquals("running", status.get("state"), status.toString());
+			assertTrue(status.containsKey("seconds_since_activity"), status.toString());
+
+			next.countDown();
+			assertEquals(Jobs.State.DONE, jobs.await(job.id(), 25).state());
+			assertEquals("step 2", eol(p, a1));
+
+			// Once the job is done, the program is free again.
+			Writes.run(p, "after", () -> comment(p, a2, "after"));
+			assertEquals("after", eol(p, a2));
+		}
 	}
 
 	@Test

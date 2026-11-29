@@ -11,6 +11,7 @@ import java.util.Set;
 
 import banger.mcp.ghidra.Fmt;
 import banger.mcp.ghidra.GhidraContext;
+import banger.mcp.ghidra.Jobs;
 import banger.mcp.server.Page;
 import banger.mcp.server.Schema;
 import banger.mcp.server.ServerInfo;
@@ -40,7 +41,7 @@ public final class CoreTools {
 	public static void register(ToolRegistry registry, GhidraContext ctx) {
 		registry.register(new ToolDef("ping", "Ping",
 			"Checks that the Ghidra MCP server is reachable. Returns the extension and Ghidra " +
-				"versions and the active project name.",
+				"versions, the active project name, and the background jobs still running.",
 			Schema.empty(), ToolDef.Hints.READ_ONLY, args -> ping(ctx)));
 
 		registry.register(new ToolDef("shutdown", "Shut down headless server",
@@ -105,6 +106,19 @@ public final class CoreTools {
 		out.put("extension_version", ServerInfo.extensionVersion());
 		out.put("ghidra_version", Application.getApplicationVersion());
 		out.put("project", project == null ? null : project.getName());
+		// So a client that hears nothing for a while can see the server is busy, not hung.
+		List<Map<String, Object>> running = new ArrayList<>();
+		for (Jobs.Job j : ctx.jobs().list()) {
+			if (j.isRunning()) {
+				Map<String, Object> d = new LinkedHashMap<>();
+				d.put("job_id", j.id());
+				d.put("name", j.name());
+				d.put("activity", j.activity());
+				d.put("elapsed_seconds", j.elapsedSeconds());
+				running.add(d);
+			}
+		}
+		out.put("running_jobs", running);
 		return ToolResult.json(out);
 	}
 

@@ -42,7 +42,14 @@ public final class BangerMcp {
 		Edits (rename, set_comment, set_signature, set_variable, set_data_type, define_types) \
 		are each one undo step labelled 'MCP: ...'; use batch_annotate for many related edits \
 		and undo to revert your own last edit. Programs not open in a Ghidra window need \
-		save_program to keep changes.""";
+		save_program to keep changes.
+		Long operations (vt_run_pipeline, vt_run_correlator, reports) run as jobs and can take \
+		many minutes on large binaries. Poll job_status with wait_seconds; a job whose \
+		message stays the same is still working while seconds_since_activity stays low. While \
+		a job runs, the programs and session it writes to refuse other edits with an error \
+		naming the job: wait for it or job_cancel it, then retry. ping lists running jobs. \
+		The server's tools are the only way to inspect it; there is no need to look at the \
+		Ghidra process, its threads or its files.""";
 
 	private BangerMcp() {
 	}
