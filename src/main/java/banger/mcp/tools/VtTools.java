@@ -191,7 +191,8 @@ public final class VtTools {
 			"Transfers annotations from source to destination for the selected matches: names, " +
 				"signatures, comments, labels and data types. Available matches are accepted first. " +
 				"Without 'matches' or 'filter', applies to all accepted matches. A selection of " +
-				"more than " + MAX_BULK + " matches is applied in slices: pass first = 0, then the " +
+				"more than " + MAX_BULK +
+				" matches is applied in slices: pass first = 0, then the " +
 				"returned next_first, until it is absent.",
 			matchSelection(session(Schema.object()))
 					.integer("first",
@@ -808,9 +809,11 @@ public final class VtTools {
 				return new Slice(all, all.size(), null);
 			}
 			catch (ToolException e) {
-				throw new ToolException(e.getMessage().replace("; narrow it below " + MAX_BULK,
-					"; apply it in slices with first = 0, " + MAX_BULK + ", ... (each result " +
-						"gives next_first), or narrow it below " + MAX_BULK));
+				throw new ToolException(e.getMessage()
+						.replace("; narrow it below " + MAX_BULK,
+							"; apply it in slices with first = 0, " + MAX_BULK +
+								", ... (each result " +
+								"gives next_first), or narrow it below " + MAX_BULK));
 			}
 		}
 		if (first < 0) {
@@ -1109,7 +1112,8 @@ public final class VtTools {
 			out.put("problems_total", problems.size());
 		}
 		out.put("next", slice.nextFirst() != null
-				? "Call again with first = " + slice.nextFirst() + " for the next slice; save with " +
+				? "Call again with first = " + slice.nextFirst() +
+					" for the next slice; save with " +
 					"vt_save_session to keep the destination changes."
 				: "Save with vt_save_session to keep the destination changes.");
 		return ToolResult.json(out);

@@ -101,7 +101,8 @@ class TypePortLayoutIT {
 		assertTrue(c.get("partial").getAsBoolean(), c.toString());
 		assertEquals(2, c.get("fields_not_ported").getAsInt(), c.toString());
 		String check = c.get("check").toString();
-		assertTrue(check.contains("only the first 2 of 4") && check.contains("b is at 0x20"), check);
+		assertTrue(check.contains("only the first 2 of 4") && check.contains("b is at 0x20"),
+			check);
 	}
 
 	@Test

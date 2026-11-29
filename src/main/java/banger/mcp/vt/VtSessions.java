@@ -19,8 +19,8 @@ import ghidra.framework.model.DomainFile;
 import ghidra.framework.model.DomainFolder;
 import ghidra.framework.model.DomainObjectEvent;
 import ghidra.framework.model.DomainObjectListener;
-import ghidra.program.database.DbObject;
 import ghidra.framework.model.Project;
+import ghidra.program.database.DbObject;
 import ghidra.program.model.listing.Program;
 import ghidra.util.task.TaskMonitor;
 

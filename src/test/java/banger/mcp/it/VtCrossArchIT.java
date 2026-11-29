@@ -344,15 +344,17 @@ class VtCrossArchIT {
 		JsonObject undefined = obj("vt_apply_markup", args);
 		assertFalse(undefined.getAsJsonObject("applied").has("data_type"), undefined.toString());
 		assertEquals(0, undefined.getAsJsonArray("problems").size(), undefined.toString());
-		assertTrue(x86.getListing().getDataAt(da).getDataType()
-				instanceof ghidra.program.model.data.UnsignedIntegerDataType);
+		assertTrue(x86.getListing()
+				.getDataAt(da)
+				.getDataType() instanceof ghidra.program.model.data.UnsignedIntegerDataType);
 	}
 
 	private static void put(Program p, ghidra.program.model.address.Address a,
 			ghidra.program.model.data.DataType t) {
-		banger.mcp.ghidra.Writes.run(p, "test data type", () -> ghidra.program.model.data.DataUtilities
-				.createData(p, a, t, -1,
-					ghidra.program.model.data.DataUtilities.ClearDataMode.CLEAR_ALL_CONFLICT_DATA));
+		banger.mcp.ghidra.Writes.run(p, "test data type",
+			() -> ghidra.program.model.data.DataUtilities
+					.createData(p, a, t, -1,
+						ghidra.program.model.data.DataUtilities.ClearDataMode.CLEAR_ALL_CONFLICT_DATA));
 	}
 
 	private static Function function(Program p, String qualified) {

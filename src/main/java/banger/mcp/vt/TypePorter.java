@@ -381,7 +381,8 @@ public final class TypePorter {
 				fields.add(comp); // undefined filler is dropped and recomputed
 			}
 		}
-		Layout lay = c.isPackingEnabled() ? new Layout(fields.size(), 0, false) : layoutOf(c, fields);
+		Layout lay =
+			c.isPackingEnabled() ? new Layout(fields.size(), 0, false) : layoutOf(c, fields);
 		List<String> flags = new ArrayList<>();
 		target.setDescription(c.getDescription());
 		target.setPackingEnabled(true);
@@ -415,7 +416,8 @@ public final class TypePorter {
 			done++;
 			DataType inner = byValue(t);
 			if (inner != null && partial.contains(inner)) {
-				String why = name(comp) + " embeds " + inner.getName() + ", which was ported partially";
+				String why =
+					name(comp) + " embeds " + inner.getName() + ", which was ported partially";
 				if (c instanceof Structure && done < fields.size()) {
 					stop = why + ", so the offsets after it are unknown";
 					break;
