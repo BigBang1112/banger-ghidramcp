@@ -48,9 +48,9 @@ The two fixture flavors cover different things:
 
 Releases are [immutable](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases): once published, assets can't change and the tag can never be reused. So first turn on **Settings → General → Releases → Enable release immutability** (once per repository).
 
-1. Set `extVersion` in `gradle.properties`, for example `1.0.0`.
-2. Commit and push the tag `v1.0.0`. **It must match `extVersion`**: a wrong immutable tag can't be fixed.
+1. Set `extVersion` in `gradle.properties`, for example `0.1.0`.
+2. Commit and push the tag `v0.1.0`. **It must match `extVersion`**: a wrong immutable tag can't be fixed.
 
 The workflow publishes one release with `SHA256SUMS`, then verifies that it came out immutable. If it didn't (the setting was off), it turns the release back into a draft and fails. Turn the setting on and re-run.
 
-Anyone can verify a download with `gh release verify-asset v1.0.0 BangerGhidraMCP-1.0.0-ghidra_12.2.zip`.
+Anyone can verify a download with `gh release verify-asset v0.1.0 BangerGhidraMCP-0.1.0-ghidra_12.2.zip`.
