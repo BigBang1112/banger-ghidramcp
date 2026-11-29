@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Consumer;
+import java.util.function.UnaryOperator;
 
 import banger.mcp.BangerMcp;
 import banger.mcp.ghidra.GhidraEnv;
@@ -26,6 +27,7 @@ public final class McpServerManager implements ToolPolicy {
 
 	private final Set<Object> clients = new LinkedHashSet<>();
 	private final List<Consumer<String>> statusListeners = new ArrayList<>();
+	private final List<Runnable> settingsListeners = new ArrayList<>();
 	private final GhidraEnv env = new GuiGhidraEnv();
 	private volatile Settings settings = Settings.load().withTokenIfNeeded();
 	private BangerMcp.Server server;
@@ -55,28 +57,48 @@ public final class McpServerManager implements ToolPolicy {
 	}
 
 	/**
-	 * Stores new settings. A port or token change restarts a running server; write and
-	 * destructive switches take effect on the next call.
+	 * Changes the shared settings. {@code change} gets the current settings and returns them
+	 * with the fields the user edited, so an edit in one window never reverts what another
+	 * window set (each window's options are only a copy). Every window is told afterwards, to
+	 * show the result.
+	 *
+	 * <p>A port or token change restarts a running server; write and destructive switches take
+	 * effect on the next call.
 	 */
-	public synchronized void apply(Settings newSettings) {
-		Settings old = settings;
-		Settings s = newSettings.withTokenIfNeeded();
-		if (s.equals(old)) {
-			return;
+	public void update(UnaryOperator<Settings> change) {
+		List<Runnable> notify;
+		synchronized (this) {
+			Settings old = settings;
+			Settings s = change.apply(old).withTokenIfNeeded();
+			if (s.equals(old)) {
+				return;
+			}
+			settings = s;
+			s.save();
+			boolean restart = s.effectivePort() != old.effectivePort() ||
+				!Objects.equals(s.effectiveToken(), old.effectiveToken());
+			if (server != null && restart) {
+				restart();
+			}
+			else if (server == null && s.autoStart() && !old.autoStart() && !clients.isEmpty()) {
+				startAsync();
+			}
+			else {
+				setStatus(status); // refresh listeners (e.g. status window)
+			}
+			notify = List.copyOf(settingsListeners);
 		}
-		settings = s;
-		s.save();
-		boolean restart = s.effectivePort() != old.effectivePort() ||
-			!Objects.equals(s.effectiveToken(), old.effectiveToken());
-		if (server != null && restart) {
-			restart();
-		}
-		else if (server == null && s.autoStart() && !old.autoStart() && !clients.isEmpty()) {
-			startAsync();
-		}
-		else {
-			setStatus(status); // refresh listeners (e.g. status window)
-		}
+		// Outside the lock: windows read settings() themselves, so they always show the latest.
+		notify.forEach(Runnable::run);
+	}
+
+	/** Called after every settings change, on the changing thread. */
+	public synchronized void addSettingsListener(Runnable l) {
+		settingsListeners.add(l);
+	}
+
+	public synchronized void removeSettingsListener(Runnable l) {
+		settingsListeners.remove(l);
 	}
 
 	/** Registers a plugin instance; starts the server when it is the first one. */

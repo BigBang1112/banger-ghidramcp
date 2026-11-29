@@ -68,6 +68,10 @@ public class BangerMcpPlugin extends ProgramPlugin
 	};
 	private McpStatusProvider statusProvider;
 	private ToolOptions options;
+	/** Runs on any thread; the options are updated on the Swing thread. */
+	private final Runnable settingsListener = () -> Swing.runLater(this::showSettings);
+	/** True while this window copies the shared settings into its options. */
+	private boolean showingSettings;
 
 	public BangerMcpPlugin(PluginTool tool) {
 		super(tool);
@@ -83,6 +87,7 @@ public class BangerMcpPlugin extends ProgramPlugin
 		if (tool instanceof FrontEndTool frontEnd) {
 			frontEnd.addProjectListener(projectListener);
 		}
+		McpServerManager.get().addSettingsListener(settingsListener);
 		McpServerManager.get().attach(this, statusListener);
 	}
 
@@ -92,8 +97,10 @@ public class BangerMcpPlugin extends ProgramPlugin
 		if (tool instanceof FrontEndTool frontEnd) {
 			frontEnd.removeProjectListener(projectListener);
 		}
+		McpServerManager.get().removeSettingsListener(settingsListener);
 		if (options != null) {
 			options.removeOptionsChangeListener(this);
+			options = null;
 		}
 		McpServerManager.get().detach(this, statusListener);
 		if (statusProvider != null) {
@@ -139,7 +146,6 @@ public class BangerMcpPlugin extends ProgramPlugin
 	private void registerOptions() {
 		options = tool.getOptions(OPTIONS);
 		HelpLocation help = new HelpLocation("BangerMCP", "Options");
-		Settings s = McpServerManager.get().settings();
 		options.registerOption(O_PORT, Settings.DEFAULTS.port(), help,
 			"TCP port on 127.0.0.1. The " + Settings.PORT_ENV +
 				" environment variable overrides it.");
@@ -153,28 +159,65 @@ public class BangerMcpPlugin extends ProgramPlugin
 			"Require clients to send 'Authorization: Bearer <token>'. Protects against other local programs.");
 		options.registerOption(O_TOKEN, "", help,
 			"The bearer token. Generated automatically when required and empty.");
-		// Show the stored (application-wide) values in this tool.
-		options.setInt(O_PORT, s.port());
-		options.setBoolean(O_AUTOSTART, s.autoStart());
-		options.setBoolean(O_WRITES, s.allowWrites());
-		options.setBoolean(O_DESTRUCTIVE, s.allowDestructive());
-		options.setBoolean(O_REQUIRE_TOKEN, s.requireToken());
-		options.setString(O_TOKEN, s.token());
+		showSettings(); // the stored (application-wide) values, not this tool's saved copy
 		options.addOptionsChangeListener(this);
+	}
+
+	/**
+	 * Copies the shared settings into this window's options. Each window has its own copy, so
+	 * this runs in every window whenever the settings change, wherever they were changed.
+	 */
+	private void showSettings() {
+		ToolOptions opts = options;
+		if (opts == null) {
+			return; // disposed
+		}
+		Settings s = McpServerManager.get().settings();
+		// Ghidra notifies listeners on every set, changed or not: ignore our own updates.
+		showingSettings = true;
+		try {
+			if (opts.getInt(O_PORT, -1) != s.port()) {
+				opts.setInt(O_PORT, s.port());
+			}
+			setIfDifferent(opts, O_AUTOSTART, s.autoStart());
+			setIfDifferent(opts, O_WRITES, s.allowWrites());
+			setIfDifferent(opts, O_DESTRUCTIVE, s.allowDestructive());
+			setIfDifferent(opts, O_REQUIRE_TOKEN, s.requireToken());
+			if (!s.token().equals(opts.getString(O_TOKEN, ""))) {
+				opts.setString(O_TOKEN, s.token());
+			}
+		}
+		finally {
+			showingSettings = false;
+		}
+	}
+
+	private static void setIfDifferent(ToolOptions opts, String name, boolean value) {
+		if (opts.getBoolean(name, !value) != value) {
+			opts.setBoolean(name, value);
+		}
 	}
 
 	@Override
 	public void optionsChanged(ToolOptions opts, String name, Object oldValue, Object newValue) {
-		Settings s = new Settings(opts.getInt(O_PORT, Settings.DEFAULTS.port()),
-			opts.getBoolean(O_AUTOSTART, true), opts.getBoolean(O_WRITES, true),
-			opts.getBoolean(O_DESTRUCTIVE, false), opts.getBoolean(O_REQUIRE_TOKEN, false),
-			opts.getString(O_TOKEN, ""));
-		McpServerManager m = McpServerManager.get();
-		m.apply(s);
-		String token = m.settings().token();
-		if (!token.equals(opts.getString(O_TOKEN, ""))) {
-			opts.setString(O_TOKEN, token); // show a generated token
+		if (showingSettings) {
+			return;
 		}
+		// Only the field the user changed: the rest of this window's copy may be stale.
+		McpServerManager.get().update(s -> withOption(s, name, newValue));
+	}
+
+	/** {@code s} with option {@code name} set to {@code value}; unchanged for other options. */
+	static Settings withOption(Settings s, String name, Object value) {
+		return switch (name) {
+			case O_PORT -> value instanceof Integer port ? s.withPort(port) : s;
+			case O_AUTOSTART -> value instanceof Boolean b ? s.withAutoStart(b) : s;
+			case O_WRITES -> value instanceof Boolean b ? s.withAllowWrites(b) : s;
+			case O_DESTRUCTIVE -> value instanceof Boolean b ? s.withAllowDestructive(b) : s;
+			case O_REQUIRE_TOKEN -> value instanceof Boolean b ? s.withRequireToken(b) : s;
+			case O_TOKEN -> value instanceof String t ? s.withToken(t) : s;
+			default -> s;
+		};
 	}
 
 	// ---------------------------------------------------------------------------------------

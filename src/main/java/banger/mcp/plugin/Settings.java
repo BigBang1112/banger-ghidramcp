@@ -45,6 +45,33 @@ public record Settings(int port, boolean autoStart, boolean allowWrites, boolean
 		Preferences.store();
 	}
 
+	// One field changed, the rest kept: windows apply only what the user edited.
+
+	public Settings withPort(int p) {
+		return new Settings(p, autoStart, allowWrites, allowDestructive, requireToken, token);
+	}
+
+	public Settings withAutoStart(boolean b) {
+		return new Settings(port, b, allowWrites, allowDestructive, requireToken, token);
+	}
+
+	public Settings withAllowWrites(boolean b) {
+		return new Settings(port, autoStart, b, allowDestructive, requireToken, token);
+	}
+
+	public Settings withAllowDestructive(boolean b) {
+		return new Settings(port, autoStart, allowWrites, b, requireToken, token);
+	}
+
+	public Settings withRequireToken(boolean b) {
+		return new Settings(port, autoStart, allowWrites, allowDestructive, b, token);
+	}
+
+	public Settings withToken(String t) {
+		return new Settings(port, autoStart, allowWrites, allowDestructive, requireToken,
+			t == null ? "" : t);
+	}
+
 	/** The port actually used: the environment variable wins over the stored setting. */
 	public int effectivePort() {
 		Integer env = parsePort(System.getenv(PORT_ENV));
