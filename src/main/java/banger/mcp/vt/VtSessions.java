@@ -1,5 +1,6 @@
 package banger.mcp.vt;
 
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -12,6 +13,7 @@ import banger.mcp.ghidra.GhidraContext;
 import banger.mcp.ghidra.ProgramResolver;
 import banger.mcp.ghidra.ProjectScoped;
 import banger.mcp.server.ToolException;
+import ghidra.feature.vt.api.db.VTAssociationDB;
 import ghidra.feature.vt.api.db.VTSessionDB;
 import ghidra.feature.vt.api.main.VTAssociation;
 import ghidra.feature.vt.api.main.VTSession;
@@ -20,8 +22,8 @@ import ghidra.framework.model.DomainFolder;
 import ghidra.framework.model.DomainObjectEvent;
 import ghidra.framework.model.DomainObjectListener;
 import ghidra.framework.model.Project;
-import ghidra.program.database.DbObject;
 import ghidra.program.model.listing.Program;
+import ghidra.util.Msg;
 import ghidra.util.task.TaskMonitor;
 
 /**
@@ -75,13 +77,36 @@ public final class VtSessions implements AutoCloseable, ProjectScoped {
 		}
 	}
 
+	/**
+	 * {@code VTAssociationDB.setInvalid()}, which also drops the association's markup items. It
+	 * is looked up by name because the class declaring it changed between Ghidra versions
+	 * ({@code DatabaseObject} before 12.2, {@code DbObject} since), and this extension builds
+	 * against both. Null if a Ghidra version no longer has it.
+	 */
+	private static final Method SET_INVALID = setInvalid();
+
+	private static Method setInvalid() {
+		try {
+			return VTAssociationDB.class.getMethod("setInvalid");
+		}
+		catch (NoSuchMethodException e) {
+			return null;
+		}
+	}
+
 	/** Drops the cached markup items of a session restored since they were read. */
 	private VTSessionDB fresh(VTSessionDB s) {
-		if (restored.remove(s)) {
-			for (VTAssociation a : s.getAssociationManager().getAssociations()) {
-				if (a instanceof DbObject o) {
-					o.setInvalid(); // VTAssociationDB also clears its markup items here
+		if (restored.remove(s) && SET_INVALID != null) {
+			try {
+				for (VTAssociation a : s.getAssociationManager().getAssociations()) {
+					if (a instanceof VTAssociationDB) {
+						SET_INVALID.invoke(a);
+					}
 				}
+			}
+			catch (ReflectiveOperationException e) {
+				Msg.warn(this, "Could not refresh the markup items of " + s.getName() +
+					" after an undo: " + e.getMessage());
 			}
 		}
 		return s;
