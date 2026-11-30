@@ -12,7 +12,6 @@ import java.util.function.BiPredicate;
 import banger.mcp.ghidra.Jobs;
 import banger.mcp.ghidra.Writes;
 import banger.mcp.server.ToolException;
-import ghidra.feature.vt.api.BSimProgramCorrelatorFactory;
 import ghidra.feature.vt.api.correlator.program.CombinedFunctionAndDataReferenceProgramCorrelatorFactory;
 import ghidra.feature.vt.api.correlator.program.ExactDataMatchProgramCorrelatorFactory;
 import ghidra.feature.vt.api.correlator.program.ExactMatchBytesProgramCorrelatorFactory;
@@ -272,7 +271,7 @@ public final class SymbolsFirstPipeline {
 		String label = begin("bsim_candidates", "proposals for what is left", monitor);
 		long t = System.currentTimeMillis();
 		int[] counts = new int[1];
-		BSimProgramCorrelatorFactory f = new BSimProgramCorrelatorFactory();
+		BangerBSimProgramCorrelatorFactory f = new BangerBSimProgramCorrelatorFactory();
 		try {
 			Writes.run(s, "pipeline bsim", () -> {
 				// Whole programs: BSim needs the accepted functions as seeds for its neighborhoods.
