@@ -58,7 +58,8 @@ public final class WriteTools {
 
 	/** Tools allowed inside batch_annotate. */
 	private static final Set<String> BATCHABLE = Set.of("rename", "set_comment", "set_signature",
-		"set_variable", "set_data_type", "define_types");
+		"set_variable", "set_data_type", "define_types", "create_function", "delete_function",
+		"set_bookmark", "delete_bookmark");
 
 	private WriteTools() {
 	}
@@ -154,7 +155,8 @@ public final class WriteTools {
 		registry.register(new ToolDef("batch_annotate", "Batch annotate",
 			"Applies several edits as ONE undo step, all-or-nothing: if any edit fails, none are " +
 				"kept. Each operation is {\"tool\": <rename|set_comment|set_signature|set_variable|" +
-				"set_data_type|define_types>, \"args\": {...}}. All operations apply to 'program'.",
+				"set_data_type|define_types|create_function|delete_function|set_bookmark|" +
+				"delete_bookmark>, \"args\": {...}}. All operations apply to 'program'.",
 			Schema.object()
 					.program()
 					.array("operations", "The edits, in order.", Schema.object()

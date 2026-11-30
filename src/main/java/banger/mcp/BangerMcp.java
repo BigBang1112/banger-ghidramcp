@@ -11,6 +11,7 @@ import banger.mcp.tools.CoreTools;
 import banger.mcp.tools.DataTools;
 import banger.mcp.tools.FunctionTools;
 import banger.mcp.tools.JobTools;
+import banger.mcp.tools.ListingTools;
 import banger.mcp.tools.MemoryTools;
 import banger.mcp.tools.ScriptTools;
 import banger.mcp.tools.SymbolTools;
@@ -40,8 +41,8 @@ public final class BangerMcp {
 		Every tool that takes 'target' accepts a symbol name (plain, ns::qualified, or mangled) \
 		or an address like 0x140001000. 'program' is a project path from list_programs and \
 		defaults to the active program. Lists are paged: pass next_cursor back as 'cursor'.
-		Edits (rename, set_comment, set_signature, set_variable, set_data_type, define_types) \
-		are each one undo step labelled 'MCP: ...'; use batch_annotate for many related edits \
+		Edits (rename, set_comment, set_signature, set_variable, set_data_type, define_types, \
+		create_function, delete_function, set_bookmark, delete_bookmark) are each one undo step labelled 'MCP: ...'; use batch_annotate for many related edits \
 		and undo to revert your own last edit. Programs not open in a Ghidra window need \
 		save_program to keep changes. For anything the tools do not cover, run_script runs \
 		Java against a program if the user has allowed scripts.
@@ -104,6 +105,7 @@ public final class BangerMcp {
 		DataTools.register(registry, ctx);
 		MemoryTools.register(registry, ctx);
 		WriteTools.register(registry, ctx);
+		ListingTools.register(registry, ctx);
 		JobTools.register(registry, ctx);
 		ScriptTools.register(registry, ctx);
 		VtTools.register(registry, ctx);

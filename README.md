@@ -5,7 +5,7 @@ BangerGhidraMCP is an MCP server that allows AI assistants to read and annotate 
 It is designed for binaries that come with symbols and for version tracking between builds, so the names, comments and types you've worked out easily carry over to the next build.
 
 - Simple to install, no Python bridge, no separate process
-- 52 tools: symbols, decompiler, xrefs, types, raw memory, vtables, edits, version tracking, and Ghidra scripts for everything else
+- 57 tools: symbols, decompiler, xrefs, types, raw memory, vtables, edits, functions and bookmarks, version tracking, and Ghidra scripts for everything else
 - Every edit is one undo step in Ghidra, labelled `MCP: …`, and `undo` only ever reverts MCP's own edits
 - Symbols-first version tracking pipeline, also between 64-bit and 32-bit builds of the same program
 - Listens on `127.0.0.1` only, rejects browser origins, optional bearer token
@@ -65,6 +65,7 @@ Every `target` takes a symbol name (`main`, `ns::Class::method`, or mangled), or
 - **Memory:** `read_memory` (hex, values, or pointers with what they point at), `search_memory` (byte patterns with `??` wildcards, or text), `get_vtable` (a class's virtual functions, MSVC or Itanium)
 - **UI:** `current_location` (what you're looking at), `goto`
 - **Edits:** `rename`, `set_comment`, `set_signature`, `set_variable`, `set_data_type`, `define_types`, `batch_annotate` (all-or-nothing), `undo`, `save_program`
+- **Functions and bookmarks:** `create_function` (a missed function start; carves it out of the function it was inside), `delete_function` (destructive; a non-default name stays as a label), `list_bookmarks`, `set_bookmark`, `delete_bookmark`. All of them except `list_bookmarks` also work inside `batch_annotate`
 - **Version tracking:** `vt_preflight`, `vt_run_pipeline`, `vt_diff_report`, `vt_quality_report`, `vt_unmatched`, `vt_port_types`, plus the manual tools `vt_create_session`, `vt_run_correlator`, `vt_matches`, `vt_match_detail`, `vt_set_status`, `vt_apply_markup`, `vt_save_session` and friends
 - **Scripts:** `run_script` runs Java against a program: a few statements for `run()`, a whole `GhidraScript` class, or a script from Ghidra's script directories by name. Output comes back as the result, program changes are one undo step that rolls back if the script throws, and `dry_run` rolls them back anyway. Off unless **Allow Script Execution** is on
 - **Server:** `job_status`, `job_cancel`, `shutdown` (headless only)
