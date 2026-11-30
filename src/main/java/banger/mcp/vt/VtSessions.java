@@ -120,7 +120,8 @@ public final class VtSessions implements AutoCloseable, ProjectScoped {
 				return open.values().iterator().next();
 			}
 			throw new ToolException(open.isEmpty()
-					? "No version tracking session is open. Use vt_create_session or vt_open_session."
+					? "No version tracking session is open. Pass 'session' (a path from " +
+						"vt_list_sessions) to open one, or create one with vt_create_session."
 					: "Several sessions are open; pass 'session' as one of: " +
 						String.join(", ", open.keySet()));
 		}
@@ -171,7 +172,7 @@ public final class VtSessions implements AutoCloseable, ProjectScoped {
 		if (folder.getFile(name) != null) {
 			throw new ToolException(
 				"A file named '" + name + "' already exists in " + folder.getPathname() +
-					". Pick another name or open it with vt_open_session.");
+					". Pick another name, or use that session by passing it as 'session'.");
 		}
 		VTSessionDB session = null;
 		try {

@@ -36,10 +36,16 @@ public final class DecompilerPool implements AutoCloseable {
 	private static final int PER_PROGRAM = 2;
 	private static final int CACHE_SIZE = 256;
 
+	/**
+	 * Cache key. Programs compare by identity (DomainObjects do not override equals), so two
+	 * programs never share entries, which a key built from their hash codes could not promise.
+	 */
+	private record Key(Program program, long modification, Address entry) {}
+
 	private final Map<Program, Slot> slots = new IdentityHashMap<>();
-	private final Map<String, Decompiled> cache = new LinkedHashMap<>(64, 0.75f, true) {
+	private final Map<Key, Decompiled> cache = new LinkedHashMap<>(64, 0.75f, true) {
 		@Override
-		protected boolean removeEldestEntry(Map.Entry<String, Decompiled> e) {
+		protected boolean removeEldestEntry(Map.Entry<Key, Decompiled> e) {
 			return size() > CACHE_SIZE;
 		}
 	};
@@ -52,8 +58,7 @@ public final class DecompilerPool implements AutoCloseable {
 
 	public Decompiled decompile(Function f, int timeoutSeconds) {
 		Program program = f.getProgram();
-		String key = System.identityHashCode(program) + ":" + program.getModificationNumber() +
-			":" + f.getEntryPoint();
+		Key key = new Key(program, program.getModificationNumber(), f.getEntryPoint());
 		synchronized (cache) {
 			Decompiled hit = cache.get(key);
 			if (hit != null) {
@@ -86,7 +91,16 @@ public final class DecompilerPool implements AutoCloseable {
 		Slot slot = slot(program);
 		DecompInterface ifc = acquire(slot, program);
 		try {
-			DecompileResults r = ifc.decompileFunction(f, timeoutSeconds, TaskMonitor.DUMMY);
+			DecompileResults r;
+			try {
+				r = ifc.decompileFunction(f, timeoutSeconds, TaskMonitor.DUMMY);
+			}
+			catch (RuntimeException e) {
+				// The decompiler process may be in any state now: do not hand it out again.
+				discard(slot, ifc);
+				ifc = null;
+				throw e;
+			}
 			if (r == null || !r.decompileCompleted() || r.getDecompiledFunction() == null) {
 				String msg = r == null ? ifc.getLastMessage() : r.getErrorMessage();
 				if (r != null && r.isTimedOut()) {
@@ -138,7 +152,7 @@ public final class DecompilerPool implements AutoCloseable {
 		return slots.computeIfAbsent(program, p -> new Slot());
 	}
 
-	/** Disposes the decompilers of programs that were closed meanwhile. */
+	/** Disposes the decompilers and cached results of programs that were closed meanwhile. */
 	public synchronized void dropClosed() {
 		slots.entrySet().removeIf(e -> {
 			if (e.getKey().isClosed()) {
@@ -147,6 +161,9 @@ public final class DecompilerPool implements AutoCloseable {
 			}
 			return false;
 		});
+		synchronized (cache) {
+			cache.keySet().removeIf(k -> k.program().isClosed());
+		}
 	}
 
 	private static DecompInterface acquire(Slot slot, Program program) {
@@ -165,18 +182,26 @@ public final class DecompilerPool implements AutoCloseable {
 				return ifc;
 			}
 		}
-		DecompInterface ifc = new DecompInterface();
-		DecompileOptions options = new DecompileOptions();
-		options.grabFromProgram(program);
-		ifc.setOptions(options);
-		ifc.toggleCCode(true);
-		ifc.toggleSyntaxTree(true);
-		ifc.setSimplificationStyle("decompile");
-		if (!ifc.openProgram(program)) {
-			String msg = ifc.getLastMessage();
-			ifc.dispose();
+		DecompInterface ifc = null;
+		try {
+			ifc = new DecompInterface();
+			DecompileOptions options = new DecompileOptions();
+			options.grabFromProgram(program);
+			ifc.setOptions(options);
+			ifc.toggleCCode(true);
+			ifc.toggleSyntaxTree(true);
+			ifc.setSimplificationStyle("decompile");
+			if (!ifc.openProgram(program)) {
+				throw new ToolException("The decompiler could not start: " + ifc.getLastMessage());
+			}
+		}
+		catch (RuntimeException e) {
+			// Give the permit back, or every failed start would leave one fewer decompiler.
+			if (ifc != null) {
+				ifc.dispose();
+			}
 			slot.permits.release();
-			throw new ToolException("The decompiler could not start: " + msg);
+			throw e;
 		}
 		synchronized (slot) {
 			slot.all.add(ifc);

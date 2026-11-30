@@ -51,7 +51,8 @@ final class ProtocolRouter extends HttpServlet {
 			resp.setHeader("WWW-Authenticate", "Bearer realm=\"BangerMCP\"");
 			resp.sendError(HttpServletResponse.SC_UNAUTHORIZED,
 				"BangerMCP requires 'Authorization: Bearer <token>'; the token is shown in " +
-					"Ghidra under Window > BangerMCP.");
+					"Ghidra under Edit > Tool Options > BangerMCP, and Tools > BangerMCP copies a " +
+					"client configuration that includes it.");
 			return;
 		}
 		HttpServlet target = req.getHeader(MCP_METHOD_HEADER) != null ? modern : legacy;
