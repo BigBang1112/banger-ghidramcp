@@ -1,7 +1,6 @@
 package banger.mcp.tools;
 
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -1011,8 +1010,14 @@ public final class VtTools {
 					}
 				}
 				counts[2]++;
-				Collection<VTMarkupItem> items =
-					VtOps.markupItems(a, correlators, kinds, explicit, TaskMonitor.DUMMY);
+				List<VTMarkupItem> items = new ArrayList<>(
+					VtOps.markupItems(a, correlators, kinds, explicit, TaskMonitor.DUMMY));
+				// The function name first. A label at the entry applied before it takes the
+				// default FUN_ name's place (the label "replaces the default"), and the function
+				// name is then declined as no longer default: binaries ported from a PDB build
+				// ended up named by their mangled labels.
+				items.sort(Comparator.comparingInt(
+					i -> i.getMarkupType() == FunctionNameMarkupType.INSTANCE ? 0 : 1));
 				for (VTMarkupItem item : items) {
 					VTMarkupType t = item.getMarkupType();
 					if (!kinds.contains(t)) {

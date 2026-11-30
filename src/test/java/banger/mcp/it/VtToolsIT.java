@@ -393,6 +393,66 @@ class VtToolsIT {
 		assertTrue(info.getAsJsonArray("match_sets").size() >= 2, info.toString());
 	}
 
+	/**
+	 * A source function with a second label at its entry (as a PDB build has the mangled name),
+	 * matched to a destination still named FUN_: the function gets the source's function name,
+	 * not the label. Applied label-first, the label took the default name's place and the
+	 * function name was then declined as not default.
+	 */
+	@Test
+	@Order(10)
+	void aLabelAtTheEntryDoesNotBecomeTheFunctionName() throws Exception {
+		Program v1 = s.program;
+		Program v2 = s.context.programs().resolve("vt_v2.exe");
+		String[] pair = checksumMatch.split("->");
+		Address src = v1.getAddressFactory().getAddress(pair[0]);
+		Address dst = v2.getAddressFactory().getAddress(pair[1]);
+		String mangled = "?checksum@fixture@@YAIPEBEI@Z";
+
+		int t1 = v1.startTransaction("test: mangled label");
+		try {
+			v1.getSymbolTable().createLabel(src, mangled, SourceType.IMPORTED);
+		}
+		finally {
+			v1.endTransaction(t1, true);
+		}
+		int t2 = v2.startTransaction("test: unnamed destination");
+		try {
+			Function f = v2.getFunctionManager().getFunctionAt(dst);
+			var body = f.getBody();
+			v2.getFunctionManager().removeFunction(dst);
+			for (var sym : v2.getSymbolTable().getSymbols(dst)) {
+				sym.delete();
+			}
+			v2.getFunctionManager().createFunction(null, dst, body, SourceType.DEFAULT);
+		}
+		finally {
+			v2.endTransaction(t2, true);
+		}
+		assertTrue(v2.getFunctionManager().getFunctionAt(dst).getName().startsWith("FUN_"));
+
+		try {
+			JsonObject r = obj("vt_apply_markup", Map.of("matches", List.of(checksumMatch),
+				"markup", "function_name,labels"));
+			assertEquals(1, r.getAsJsonObject("applied").get("function_name").getAsInt(),
+				r.toString());
+			Function f = v2.getFunctionManager().getFunctionAt(dst);
+			assertEquals("fixture::checksum", f.getName(true), r.toString());
+			for (var sym : v2.getSymbolTable().getSymbols(dst)) {
+				if (sym.getName().equals(mangled)) {
+					assertFalse(sym.isPrimary(), "the mangled label stays secondary");
+				}
+			}
+		}
+		finally {
+			obj("undo", Map.of("program", "vt_v2.exe"));
+			v2.undo();
+			v1.undo();
+		}
+		assertEquals("fixture::checksum",
+			v2.getFunctionManager().getFunctionAt(dst).getName(true));
+	}
+
 	@Test
 	@Order(9)
 	void jobsAreListed() {
