@@ -172,7 +172,9 @@ public final class VtPipelineTools {
 				"if it is not done in wait_seconds; call vt_unmatched again with the same " +
 				"arguments when it is. The list is kept while you page through it with cursor; " +
 				"rows matched meanwhile are marked now_matched_to, candidates matched elsewhere " +
-				"now_matched. A call without cursor recomputes it if the session changed.",
+				"now_matched. The first call after a computation finishes returns its result even " +
+				"if the session changed meanwhile; after that, a call without cursor recomputes " +
+				"it if the session changed.",
 			Schema.object()
 					.string("session", "Session (default: the only open one).")
 					.choice("side",
@@ -198,7 +200,9 @@ public final class VtPipelineTools {
 		Jobs.Job job;
 		synchronized (cache) {
 			UnmatchedSuggestions.Result r = cache.result(s, key);
-			if (r != null && (continuing || r.stamp.equals(UnmatchedSuggestions.stamp(s)))) {
+			if (r != null && (continuing || !cache.delivered(s, key) ||
+				r.stamp.equals(UnmatchedSuggestions.stamp(s)))) {
+				cache.markDelivered(s, key);
 				return ToolResult.json(unmatchedPage(s, r, args));
 			}
 			job = cache.running(s, key);
@@ -221,6 +225,7 @@ public final class VtPipelineTools {
 					Jobs.waitSeconds(args.integer("wait_seconds", Jobs.DEFAULT_WAIT_SECONDS)));
 		UnmatchedSuggestions.Result r = cache.result(s, key);
 		if (job.state() == Jobs.State.DONE && r != null) {
+			cache.markDelivered(s, key);
 			return ToolResult.json(unmatchedPage(s, r, args));
 		}
 		Map<String, Object> status = job.describe();

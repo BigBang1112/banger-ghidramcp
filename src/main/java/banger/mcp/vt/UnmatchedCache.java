@@ -18,6 +18,8 @@ public final class UnmatchedCache implements AutoCloseable, ProjectScoped {
 
 	private static final class Entry {
 		UnmatchedSuggestions.Result result;
+		/** The result has been returned to a caller at least once. */
+		boolean delivered;
 		Jobs.Job job;
 	}
 
@@ -37,7 +39,23 @@ public final class UnmatchedCache implements AutoCloseable, ProjectScoped {
 	}
 
 	public synchronized void put(VTSessionDB s, String key, UnmatchedSuggestions.Result r) {
-		entry(s, key).result = r;
+		Entry e = entry(s, key);
+		e.result = r;
+		e.delivered = false;
+	}
+
+	/**
+	 * True once the current result has been returned. A result nobody has seen yet is returned
+	 * even if the session changed while it was built (it can take most of an hour on a large
+	 * session, and the caller may well accept matches meanwhile): rebuilding it then would
+	 * throw that work away, and the rows matched meanwhile are marked anyway.
+	 */
+	public synchronized boolean delivered(VTSessionDB s, String key) {
+		return entry(s, key).delivered;
+	}
+
+	public synchronized void markDelivered(VTSessionDB s, String key) {
+		entry(s, key).delivered = true;
 	}
 
 	/** The job building this result, if one is still running. */

@@ -3,6 +3,7 @@ package banger.mcp.it;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -251,6 +252,15 @@ abstract class VtPipelineChecks {
 		}
 		assertTrue(withCandidates.get("total").getAsInt() <= fresh.get("total").getAsInt());
 
+		// A list computed in the background, not fetched yet: the manual match below changes
+		// the session before it is fetched.
+		Map<String, Object> unseen = Map.of("session", sessionName(), "side", "source",
+			"candidates", 2, "limit", 500, "wait_seconds", 0);
+		JsonObject started = obj("vt_unmatched", unseen);
+		assumeTrue(started.has("job_id"), "computed before the call returned: " + started);
+		obj("job_status",
+			Map.of("job_id", started.get("job_id").getAsString(), "wait_seconds", 60));
+
 		// An id nobody proposed becomes a manual match.
 		Program a = session().context.programs().resolve(v1());
 		Program b = session().context.programs().resolve(v2());
@@ -261,6 +271,15 @@ abstract class VtPipelineChecks {
 		assertTrue(
 			obj("vt_matches", Map.of("session", sessionName(), "correlator", "Manual")).get("total")
 					.getAsInt() >= 1);
+
+		// Its first fetch returns it, marked as older than the session, instead of throwing the
+		// computation away; the next listing is computed afresh.
+		JsonObject first = obj("vt_unmatched", unseen);
+		assertTrue(first.has("unmatched") && first.has("changed_since"), first.toString());
+		Map<String, Object> waiting = new HashMap<>(unseen);
+		waiting.put("wait_seconds", 25);
+		JsonObject next = obj("vt_unmatched", waiting);
+		assertTrue(next.has("unmatched") && !next.has("changed_since"), next.toString());
 	}
 
 	/** The code-independent correlators, alone on a fresh session: never wrong, and they find something. */
