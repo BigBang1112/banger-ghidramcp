@@ -11,7 +11,7 @@ import org.junit.jupiter.api.Test;
  */
 class SettingsMergeTest {
 
-	private static final Settings SHARED = new Settings(8790, true, true, false, false, "");
+	private static final Settings SHARED = new Settings(8790, true, true, false, false, false, "");
 
 	@Test
 	void aStaleWindowChangingThePortKeepsTheTokenRequirementAndWriteSwitch() {
@@ -37,6 +37,8 @@ class SettingsMergeTest {
 			BangerMcpPlugin.withOption(SHARED, BangerMcpPlugin.O_WRITES, false));
 		assertEquals(SHARED.withAllowDestructive(true),
 			BangerMcpPlugin.withOption(SHARED, BangerMcpPlugin.O_DESTRUCTIVE, true));
+		assertEquals(SHARED.withAllowScripts(true),
+			BangerMcpPlugin.withOption(SHARED, BangerMcpPlugin.O_SCRIPTS, true));
 		assertEquals(SHARED.withRequireToken(true),
 			BangerMcpPlugin.withOption(SHARED, BangerMcpPlugin.O_REQUIRE_TOKEN, true));
 		assertEquals(SHARED.withToken("abc"),

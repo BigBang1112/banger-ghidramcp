@@ -12,6 +12,7 @@ import banger.mcp.tools.DataTools;
 import banger.mcp.tools.FunctionTools;
 import banger.mcp.tools.JobTools;
 import banger.mcp.tools.MemoryTools;
+import banger.mcp.tools.ScriptTools;
 import banger.mcp.tools.SymbolTools;
 import banger.mcp.tools.VtPipelineTools;
 import banger.mcp.tools.VtTools;
@@ -42,7 +43,8 @@ public final class BangerMcp {
 		Edits (rename, set_comment, set_signature, set_variable, set_data_type, define_types) \
 		are each one undo step labelled 'MCP: ...'; use batch_annotate for many related edits \
 		and undo to revert your own last edit. Programs not open in a Ghidra window need \
-		save_program to keep changes.
+		save_program to keep changes. For anything the tools do not cover, run_script runs \
+		Java against a program if the user has allowed scripts.
 		Long operations (vt_run_pipeline, vt_run_correlator, reports) run as jobs and can take \
 		many minutes on large binaries. Poll job_status with wait_seconds; a job whose \
 		message stays the same is still working while seconds_since_activity stays low. While \
@@ -103,6 +105,7 @@ public final class BangerMcp {
 		MemoryTools.register(registry, ctx);
 		WriteTools.register(registry, ctx);
 		JobTools.register(registry, ctx);
+		ScriptTools.register(registry, ctx);
 		VtTools.register(registry, ctx);
 		VtPipelineTools.register(registry, ctx);
 		return registry;

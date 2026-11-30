@@ -14,6 +14,10 @@ class ToolPolicyTest {
 	}
 
 	private static ToolPolicy policy(boolean writes, boolean destructive) {
+		return policy(writes, destructive, false);
+	}
+
+	private static ToolPolicy policy(boolean writes, boolean destructive, boolean scripts) {
 		return new ToolPolicy() {
 			@Override
 			public boolean allowWrites() {
@@ -23,6 +27,11 @@ class ToolPolicyTest {
 			@Override
 			public boolean allowDestructive() {
 				return destructive;
+			}
+
+			@Override
+			public boolean allowScripts() {
+				return scripts;
 			}
 		};
 	}
@@ -51,5 +60,26 @@ class ToolPolicyTest {
 		ToolResult c = r.invoke(tool("c", ToolDef.Hints.SERVER_CONTROL), Map.of());
 		assertFalse(c.isError(), c.text());
 		assertFalse(ToolDef.Hints.SERVER_CONTROL.readOnly(), "clients should still confirm it");
+	}
+
+	@Test
+	void scriptsNeedTheirOwnSwitchAndWrites() {
+		ToolDef script = tool("s", ToolDef.Hints.SCRIPT);
+		// Off by default, even when everything else is allowed.
+		ToolResult off = new ToolRegistry().policy(policy(true, true)).invoke(script, Map.of());
+		assertTrue(off.isError() && off.text().contains("Allow Script Execution"), off.text());
+		assertTrue(new ToolRegistry().invoke(script, Map.of()).isError(), "default policy");
+
+		ToolResult noWrites =
+			new ToolRegistry().policy(policy(false, false, true)).invoke(script, Map.of());
+		assertTrue(noWrites.isError() && noWrites.text().contains("write"), noWrites.text());
+
+		// The script switch covers destructive edits; the destructive switch is not needed.
+		assertFalse(new ToolRegistry().policy(policy(true, false, true))
+				.invoke(script, Map.of())
+				.isError());
+		assertTrue(ToolDef.Hints.SCRIPT.destructive(), "clients should be told it is dangerous");
+		assertTrue(ToolPolicy.ALLOW_ALL.allowScripts());
+		assertFalse(ToolPolicy.DEFAULT.allowScripts());
 	}
 }

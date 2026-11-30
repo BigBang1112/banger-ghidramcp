@@ -33,9 +33,11 @@ public record ToolDef(String name, String title, String description,
 	 * @param idempotent    repeating the call with the same arguments has no further effect
 	 * @param editsPrograms the tool changes programs or sessions, so the "Allow Write
 	 *                      Operations" setting applies to it. Not advertised to clients.
+	 * @param runsScripts   the tool runs a Ghidra script, so the "Allow Script Execution"
+	 *                      setting applies to it. Not advertised to clients.
 	 */
 	public record Hints(boolean readOnly, boolean destructive, boolean idempotent,
-			boolean editsPrograms) {
+			boolean editsPrograms, boolean runsScripts) {
 		public static final Hints READ_ONLY = new Hints(true, false, true);
 		public static final Hints WRITE = new Hints(false, false, false);
 		public static final Hints DESTRUCTIVE = new Hints(false, true, false);
@@ -44,11 +46,21 @@ public record ToolDef(String name, String title, String description,
 		 * calling it, but no program is edited, so it works with writes disabled.
 		 */
 		public static final Hints SERVER_CONTROL = new Hints(false, false, true, false);
+		/**
+		 * Runs a script: advertised as destructive, since a script can change or delete
+		 * anything, but allowed by the script switch rather than the destructive one.
+		 */
+		public static final Hints SCRIPT = new Hints(false, true, false, true, true);
 
 		public Hints {
-			if (readOnly && editsPrograms) {
+			if (readOnly && (editsPrograms || runsScripts)) {
 				throw new IllegalArgumentException("A read-only tool cannot edit programs.");
 			}
+		}
+
+		public Hints(boolean readOnly, boolean destructive, boolean idempotent,
+				boolean editsPrograms) {
+			this(readOnly, destructive, idempotent, editsPrograms, false);
 		}
 
 		/** Hints for a tool that edits programs exactly when it is not read-only. */

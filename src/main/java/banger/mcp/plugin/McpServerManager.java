@@ -84,14 +84,19 @@ public final class McpServerManager implements ToolPolicy {
 		return settings.allowDestructive();
 	}
 
+	@Override
+	public boolean allowScripts() {
+		return settings.allowScripts();
+	}
+
 	/**
 	 * Changes the shared settings. {@code change} gets the current settings and returns them
 	 * with the fields the user edited, so an edit in one window never reverts what another
 	 * window set (each window's options are only a copy). Every window is told afterwards, to
 	 * show the result.
 	 *
-	 * <p>A port or token change restarts a running server; write and destructive switches take
-	 * effect on the next call.
+	 * <p>A port or token change restarts a running server; the write, destructive and script
+	 * switches take effect on the next call.
 	 */
 	public void update(UnaryOperator<Settings> change) {
 		List<Runnable> notify;

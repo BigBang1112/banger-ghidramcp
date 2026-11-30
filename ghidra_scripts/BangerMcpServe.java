@@ -3,13 +3,14 @@
 // Usage:
 //   analyzeHeadless <projectDir> <projectName> -process <program> -noanalysis \
 //       -postScript BangerMcpServe.java [port=8790] [seconds=0] [writes=true] \
-//       [destructive=false] [token=<secret>]
+//       [destructive=false] [scripts=false] [token=<secret>]
 //
 //   port         TCP port on 127.0.0.1 (default 8790, or the BANGER_MCP_PORT environment variable)
 //   seconds      stop after this many seconds; 0 (default) serves until cancelled
 //   writes       allow tools that modify programs (default true). Add -readOnly to
 //                analyzeHeadless to keep the project unchanged anyway.
 //   destructive  allow operations that remove or overwrite information (default false)
+//   scripts      allow run_script, which runs Ghidra scripts sent by the client (default false)
 //   token        require "Authorization: Bearer <token>" from clients
 //
 // Windows .bat launchers split arguments at '=', so "port 8790" works as well as "port=8790".
@@ -42,6 +43,7 @@ public class BangerMcpServe extends GhidraScript {
 		long seconds = 0;
 		boolean writes = true;
 		boolean destructive = false;
+		boolean scripts = false;
 		String token = null;
 
 		String[] args = getScriptArgs();
@@ -65,6 +67,7 @@ public class BangerMcpServe extends GhidraScript {
 				case "seconds" -> seconds = Long.parseLong(value.trim());
 				case "writes" -> writes = Boolean.parseBoolean(value.trim());
 				case "destructive" -> destructive = Boolean.parseBoolean(value.trim());
+				case "scripts" -> scripts = Boolean.parseBoolean(value.trim());
 				case "token" -> token = value.trim();
 				default -> throw new IllegalArgumentException("Unknown argument: " + key);
 			}
@@ -72,6 +75,7 @@ public class BangerMcpServe extends GhidraScript {
 
 		boolean w = writes;
 		boolean d = destructive;
+		boolean sc = scripts;
 		ToolPolicy policy = new ToolPolicy() {
 			@Override
 			public boolean allowWrites() {
@@ -81,6 +85,11 @@ public class BangerMcpServe extends GhidraScript {
 			@Override
 			public boolean allowDestructive() {
 				return d;
+			}
+
+			@Override
+			public boolean allowScripts() {
+				return sc;
 			}
 		};
 
@@ -93,7 +102,8 @@ public class BangerMcpServe extends GhidraScript {
 		server.start();
 		println("BangerMCP listening on " + server.host().endpoint() + " (" +
 			server.registry().list().size() + " tools, writes " + (w ? "on" : "off") +
-			", destructive " + (d ? "on" : "off") + (token != null ? ", token required" : "") +
+			", destructive " + (d ? "on" : "off") + ", scripts " + (sc ? "on" : "off") +
+			(token != null ? ", token required" : "") +
 			")");
 
 		long deadline = seconds > 0 ? System.currentTimeMillis() + seconds * 1000 : Long.MAX_VALUE;

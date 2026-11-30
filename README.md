@@ -5,7 +5,7 @@ BangerGhidraMCP is an MCP server that allows AI assistants to read and annotate 
 It is designed for binaries that come with symbols and for version tracking between builds, so the names, comments and types you've worked out easily carry over to the next build.
 
 - Simple to install, no Python bridge, no separate process
-- 51 tools: symbols, decompiler, xrefs, types, raw memory, vtables, edits, and version tracking
+- 52 tools: symbols, decompiler, xrefs, types, raw memory, vtables, edits, version tracking, and Ghidra scripts for everything else
 - Every edit is one undo step in Ghidra, labelled `MCP: …`, and `undo` only ever reverts MCP's own edits
 - Symbols-first version tracking pipeline, also between 64-bit and 32-bit builds of the same program
 - Listens on `127.0.0.1` only, rejects browser origins, optional bearer token
@@ -40,6 +40,7 @@ Settings are in **Edit → Tool Options → BangerMCP** and are shared by every 
 - **Start Automatically** (on): start the server when Ghidra starts
 - **Allow Write Operations** (on): renames, comments, signatures, types
 - **Allow Destructive Operations** (off): anything that overwrites existing information, such as `set_data_type` with `force`
+- **Allow Script Execution** (off): `run_script`, which runs Ghidra scripts the assistant writes. A script can do anything Ghidra can, including reading and writing your files, so turn this on only for clients you trust
 - **Require Bearer Token** (off): a token is generated for you, and the copy buttons include it
 
 ### Headless
@@ -49,7 +50,7 @@ analyzeHeadless <projectDir> <projectName> -process <program> -noanalysis \
     -postScript BangerMcpServe.java port=8790
 ```
 
-It serves until Ctrl+C or until a client calls `shutdown`. Optional arguments are `seconds=N`, `writes=false`, `destructive=true` and `token=<secret>`.
+It serves until Ctrl+C or until a client calls `shutdown`. Optional arguments are `seconds=N`, `writes=false`, `destructive=true`, `scripts=true` and `token=<secret>`.
 
 Add `-readOnly` to leave the project untouched. Without it, edits are kept once you call `save_program`. Version tracking writes into the destination program, so it needs `-readOnly` off.
 
@@ -65,6 +66,7 @@ Every `target` takes a symbol name (`main`, `ns::Class::method`, or mangled), or
 - **UI:** `current_location` (what you're looking at), `goto`
 - **Edits:** `rename`, `set_comment`, `set_signature`, `set_variable`, `set_data_type`, `define_types`, `batch_annotate` (all-or-nothing), `undo`, `save_program`
 - **Version tracking:** `vt_preflight`, `vt_run_pipeline`, `vt_diff_report`, `vt_quality_report`, `vt_unmatched`, `vt_port_types`, plus the manual tools `vt_create_session`, `vt_run_correlator`, `vt_matches`, `vt_match_detail`, `vt_set_status`, `vt_apply_markup`, `vt_save_session` and friends
+- **Scripts:** `run_script` runs Java against a program: a few statements for `run()`, a whole `GhidraScript` class, or a script from Ghidra's script directories by name. Output comes back as the result, program changes are one undo step that rolls back if the script throws, and `dry_run` rolls them back anyway. Off unless **Allow Script Execution** is on
 - **Server:** `job_status`, `job_cancel`, `shutdown` (headless only)
 
 ### Version tracking

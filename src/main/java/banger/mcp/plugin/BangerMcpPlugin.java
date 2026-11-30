@@ -47,6 +47,7 @@ public class BangerMcpPlugin extends ProgramPlugin
 	static final String O_AUTOSTART = "Start Automatically";
 	static final String O_WRITES = "Allow Write Operations";
 	static final String O_DESTRUCTIVE = "Allow Destructive Operations";
+	static final String O_SCRIPTS = "Allow Script Execution";
 	static final String O_REQUIRE_TOKEN = "Require Bearer Token";
 	static final String O_TOKEN = "Bearer Token";
 
@@ -136,6 +137,10 @@ public class BangerMcpPlugin extends ProgramPlugin
 			"Allow tools that modify programs (rename, comments, types...). Every edit can be undone.");
 		options.registerOption(O_DESTRUCTIVE, Settings.DEFAULTS.allowDestructive(), help,
 			"Allow operations that remove or overwrite information, such as clearing conflicting data.");
+		options.registerOption(O_SCRIPTS, Settings.DEFAULTS.allowScripts(), help,
+			"Allow run_script, which runs Ghidra scripts written by the assistant. A script can do " +
+				"anything Ghidra can, including reading and writing your files, so only turn this " +
+				"on for clients you trust. Program changes are still one undo step.");
 		options.registerOption(O_REQUIRE_TOKEN, Settings.DEFAULTS.requireToken(), help,
 			"Require clients to send 'Authorization: Bearer <token>'. Protects against other local programs.");
 		options.registerOption(O_TOKEN, "", help,
@@ -163,6 +168,7 @@ public class BangerMcpPlugin extends ProgramPlugin
 			setIfDifferent(opts, O_AUTOSTART, s.autoStart());
 			setIfDifferent(opts, O_WRITES, s.allowWrites());
 			setIfDifferent(opts, O_DESTRUCTIVE, s.allowDestructive());
+			setIfDifferent(opts, O_SCRIPTS, s.allowScripts());
 			setIfDifferent(opts, O_REQUIRE_TOKEN, s.requireToken());
 			if (!s.token().equals(opts.getString(O_TOKEN, ""))) {
 				opts.setString(O_TOKEN, s.token());
@@ -195,6 +201,7 @@ public class BangerMcpPlugin extends ProgramPlugin
 			case O_AUTOSTART -> value instanceof Boolean b ? s.withAutoStart(b) : s;
 			case O_WRITES -> value instanceof Boolean b ? s.withAllowWrites(b) : s;
 			case O_DESTRUCTIVE -> value instanceof Boolean b ? s.withAllowDestructive(b) : s;
+			case O_SCRIPTS -> value instanceof Boolean b ? s.withAllowScripts(b) : s;
 			case O_REQUIRE_TOKEN -> value instanceof Boolean b ? s.withRequireToken(b) : s;
 			case O_TOKEN -> value instanceof String t ? s.withToken(t) : s;
 			default -> s;

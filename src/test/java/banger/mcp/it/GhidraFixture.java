@@ -76,6 +76,7 @@ final class GhidraFixture {
 	static final class MutablePolicy implements ToolPolicy {
 		volatile boolean writes = true;
 		volatile boolean destructive = false;
+		volatile boolean scripts = false;
 
 		@Override
 		public boolean allowWrites() {
@@ -85,6 +86,11 @@ final class GhidraFixture {
 		@Override
 		public boolean allowDestructive() {
 			return destructive;
+		}
+
+		@Override
+		public boolean allowScripts() {
+			return scripts;
 		}
 	}
 
