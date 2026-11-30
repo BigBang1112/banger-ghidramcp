@@ -349,6 +349,52 @@ class VtCrossArchIT {
 				.getDataType() instanceof ghidra.program.model.data.UnsignedIntegerDataType);
 	}
 
+	@Test
+	@Order(11)
+	void replaceDefaultOnlyKeepsWhatSomeoneChose() {
+		obj("set_signature", Map.of("program", X64, "target", "fixture::sum_list",
+			"signature", "int sum_list(ListHead *head, int limit)"));
+		obj("set_comment", Map.of("program", X64, "target", "fixture::sum_list", "comment",
+			"Sums a linked list (newer x64 notes)"));
+		String match = obj("vt_matches",
+			Map.of("session", "xa_session", "query", "sum_list", "status", "accepted",
+				"type", "function")).getAsJsonArray("matches")
+						.get(0)
+						.getAsJsonObject()
+						.get("match")
+						.getAsString();
+		Map<String, Object> args = Map.of("session", "xa_session", "matches", List.of(match),
+			"markup", "function_signature,plate_comment", "mode", "replace_default_only");
+		Program x86 = program(X86);
+		Function f = function(x86, "fixture::sum_list");
+		String signature = f.getPrototypeString(false, false);
+		String plate = String.valueOf(f.getComment());
+
+		// The x86 signature is user-defined (applied by the previous test) and the function has a
+		// plate comment: neither kind has a replace-default-only of its own in Ghidra, and
+		// neither may fall back to replacing.
+		JsonObject kept = obj("vt_apply_markup", args);
+		System.out.println("xa default-only, chosen: " + kept);
+		assertFalse(kept.getAsJsonObject("applied").has("function_signature"), kept.toString());
+		assertFalse(kept.getAsJsonObject("applied").has("plate_comment"), kept.toString());
+		assertEquals(signature, f.getPrototypeString(false, false));
+		assertEquals(plate, String.valueOf(f.getComment()));
+
+		// A signature guessed by analysis is filled in, its types ported.
+		banger.mcp.ghidra.Writes.run(x86, "test: analysis signature", () -> {
+			f.setSignatureSource(ghidra.program.model.symbol.SourceType.ANALYSIS);
+			return null;
+		});
+		JsonObject filled = obj("vt_apply_markup", args);
+		System.out.println("xa default-only, analysis: " + filled);
+		assertEquals(1, filled.getAsJsonObject("applied").get("function_signature").getAsInt(),
+			filled.toString());
+		assertTrue(f.getPrototypeString(false, false).contains("limit"),
+			f.getPrototypeString(false, false));
+		assertEquals(4, f.getParameter(0).getDataType().getLength());
+		assertEquals(plate, String.valueOf(f.getComment()));
+	}
+
 	private static void put(Program p, ghidra.program.model.address.Address a,
 			ghidra.program.model.data.DataType t) {
 		banger.mcp.ghidra.Writes.run(p, "test data type",

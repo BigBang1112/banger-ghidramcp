@@ -20,18 +20,23 @@ import ghidra.feature.vt.api.main.VTMatchSet;
 import ghidra.feature.vt.api.main.VTProgramCorrelator;
 import ghidra.feature.vt.api.main.VTProgramCorrelatorFactory;
 import ghidra.feature.vt.api.main.VTSession;
+import ghidra.feature.vt.api.markuptype.DataTypeMarkupType;
+import ghidra.feature.vt.api.markuptype.FunctionSignatureMarkupType;
 import ghidra.feature.vt.api.markuptype.LabelMarkupType;
 import ghidra.feature.vt.api.markuptype.VTMarkupType;
+import ghidra.feature.vt.api.util.Stringable;
 import ghidra.feature.vt.api.util.VTOptions;
 import ghidra.feature.vt.gui.plugin.AddressCorrelatorManager;
 import ghidra.program.model.address.Address;
 import ghidra.program.model.address.AddressOverflowException;
 import ghidra.program.model.address.AddressSet;
+import ghidra.program.model.data.Undefined;
 import ghidra.program.model.listing.Data;
 import ghidra.program.model.listing.DataIterator;
 import ghidra.program.model.listing.Function;
 import ghidra.program.model.listing.Instruction;
 import ghidra.program.model.listing.Program;
+import ghidra.program.model.symbol.SourceType;
 import ghidra.program.model.symbol.Symbol;
 import ghidra.program.util.AddressCorrelation;
 import ghidra.program.util.AddressCorrelationRange;
@@ -274,6 +279,39 @@ public final class VtOps {
 	public static Address destination(VTMarkupItem item) {
 		ProgramLocation loc = item.getDestinationLocation();
 		return loc == null ? null : loc.getAddress();
+	}
+
+	/**
+	 * Whether the destination of a markup item still holds only what nobody chose, for the
+	 * "replace default only" mode where Ghidra has no such action (signatures and comments) or
+	 * where the cross-architecture path applies markup itself (signatures and data types):
+	 * <ul>
+	 * <li>a signature that is default or was guessed by analysis (not user-defined or imported),
+	 * <li>no defined data, or only undefined bytes,
+	 * <li>no comment.
+	 * </ul>
+	 * Other kinds have Ghidra's own replace-default-only and are not decided here.
+	 */
+	public static boolean destinationIsDefault(VTMarkupItem item) {
+		VTAssociation a = item.getAssociation();
+		Program dst = a.getSession().getDestinationProgram();
+		VTMarkupType t = item.getMarkupType();
+		if (t == FunctionSignatureMarkupType.INSTANCE) {
+			Function f = dst.getFunctionManager().getFunctionAt(a.getDestinationAddress());
+			if (f == null) {
+				return false;
+			}
+			SourceType s = f.getSignatureSource();
+			return s == SourceType.DEFAULT || s == SourceType.ANALYSIS;
+		}
+		if (t == DataTypeMarkupType.INSTANCE) {
+			Address at = destination(item);
+			Data d = dst.getListing().getDataAt(at != null ? at : a.getDestinationAddress());
+			return d == null || !d.isDefined() || Undefined.isUndefined(d.getDataType());
+		}
+		Stringable current = item.getCurrentDestinationValue();
+		String text = current == null ? null : current.getDisplayString();
+		return text == null || text.isBlank();
 	}
 
 	private static AddressCorrelation correlation(VTAssociation a,

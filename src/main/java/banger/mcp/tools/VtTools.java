@@ -204,7 +204,10 @@ public final class VtTools {
 					.choice("mode",
 						"How to combine with what the destination already has. Default " +
 							"replace_default_only for names/labels (keep real names already there), " +
-							"add for comments, replace for signatures and types.",
+							"add for comments, replace for signatures and types. " +
+							"replace_default_only fills only what nobody chose: default names and " +
+							"labels, signatures that are default or from analysis (not user-defined " +
+							"or imported), undefined data and empty comments.",
 						"default", "replace", "replace_default_only", "add")
 					.bool("use_source_namespace",
 						"Move renamed functions into the source's namespace (default true).")
@@ -1036,6 +1039,20 @@ public final class VtTools {
 						continue;
 					}
 					VTMarkupItemApplyActionType act = action(mode, t);
+					boolean crossPath =
+						cross != null && (t == FunctionSignatureMarkupType.INSTANCE ||
+							t == DataTypeMarkupType.INSTANCE);
+					if (act == VTMarkupItemApplyActionType.REPLACE_DEFAULT_ONLY &&
+						(crossPath || !item.supportsApplyAction(act))) {
+						// Ghidra has no replace-default-only for this kind (signatures, comments),
+						// or the cross-architecture path applies it itself: decide here, then
+						// replace. Never fall back to replacing what someone chose.
+						if (!VtOps.destinationIsDefault(item)) {
+							counts[1]++;
+							continue;
+						}
+						act = VTMarkupItemApplyActionType.REPLACE;
+					}
 					if (!item.supportsApplyAction(act)) {
 						act = item.supportsApplyAction(VTMarkupItemApplyActionType.REPLACE)
 								? VTMarkupItemApplyActionType.REPLACE
@@ -1045,8 +1062,7 @@ public final class VtTools {
 						counts[1]++;
 						continue;
 					}
-					if (cross != null && (t == FunctionSignatureMarkupType.INSTANCE ||
-						t == DataTypeMarkupType.INSTANCE)) {
+					if (crossPath) {
 						try {
 							if (t == FunctionSignatureMarkupType.INSTANCE) {
 								cross.signature(a);
