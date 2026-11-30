@@ -23,7 +23,7 @@ import banger.mcp.server.ToolException;
 import banger.mcp.server.ToolRegistry;
 import banger.mcp.server.ToolResult;
 import ghidra.app.cmd.function.ApplyFunctionSignatureCmd;
-import ghidra.app.util.NamespaceUtils;
+import ghidra.app.util.SymbolPathParser;
 import ghidra.app.util.cparser.C.CParser;
 import ghidra.app.util.parser.FunctionSignatureParser;
 import ghidra.program.model.address.Address;
@@ -48,6 +48,9 @@ import ghidra.program.model.symbol.Namespace;
 import ghidra.program.model.symbol.SourceType;
 import ghidra.program.model.symbol.Symbol;
 import ghidra.program.model.symbol.SymbolTable;
+import ghidra.program.model.symbol.SymbolType;
+import ghidra.util.exception.DuplicateNameException;
+import ghidra.util.exception.InvalidInputException;
 import ghidra.util.task.TaskMonitor;
 
 /**
@@ -61,7 +64,49 @@ public final class WriteTools {
 		"set_variable", "set_data_type", "define_types", "create_function", "delete_function",
 		"set_bookmark", "delete_bookmark");
 
+	/** Values of the 'source' argument of the edit tools. */
+	static final String[] SOURCES = { "user_defined", "imported", "analysis" };
+	static final String SOURCE_DOC = "Where the edit is recorded as coming from (default " +
+		"user_defined: a hand-made edit). Use imported when repairing what symbols or a port " +
+		"brought in, so it stays marked as such: Ghidra's analyzers and vt_apply_markup " +
+		"treat user_defined names and signatures as the analyst's own and leave them alone.";
+
 	private WriteTools() {
+	}
+
+	/** The 'source' argument. */
+	static SourceType source(ToolArgs args) {
+		String s = args.string("source", "user_defined").trim().toLowerCase(Locale.ROOT);
+		return switch (s) {
+			case "user_defined", "user" -> SourceType.USER_DEFINED;
+			case "imported" -> SourceType.IMPORTED;
+			case "analysis" -> SourceType.ANALYSIS;
+			default -> throw new ToolException(
+				"Unknown source '" + s + "'. Use: " + String.join(", ", SOURCES) + ".");
+		};
+	}
+
+	/**
+	 * The namespace at {@code path} under the global namespace, creating what is missing. Each
+	 * element is one namespace name, used as is (no further splitting at '::'). Existing
+	 * classes and namespaces are reused; a function of the same name is not used as one.
+	 */
+	static Namespace namespaces(Program p, List<String> path, SourceType source)
+			throws DuplicateNameException, InvalidInputException {
+		SymbolTable st = p.getSymbolTable();
+		Namespace ns = p.getGlobalNamespace();
+		for (String name : path) {
+			Namespace next = null;
+			for (Symbol s : st.getSymbols(name, ns)) {
+				SymbolType t = s.getSymbolType();
+				if (t == SymbolType.NAMESPACE || t == SymbolType.CLASS || t == SymbolType.LIBRARY) {
+					next = (Namespace) s.getObject();
+					break;
+				}
+			}
+			ns = next != null ? next : st.createNameSpace(ns, name, source);
+		}
+		return ns;
 	}
 
 	public static void register(ToolRegistry registry, GhidraContext ctx) {
@@ -69,11 +114,19 @@ public final class WriteTools {
 			"Renames a function, label, global variable, namespace or class. If the address has " +
 				"only a default name (DAT_/LAB_), a label is created. A qualified new name " +
 				"('ns::Class::name') also moves the symbol into that namespace, creating it if " +
-				"needed. For decompiler locals and parameters use set_variable.",
+				"needed; '::' inside template arguments does not split " +
+				"('CFastBuffer<Gm::GmVec3>::~CFastBuffer<Gm::GmVec3>' is a destructor in class " +
+				"CFastBuffer<Gm::GmVec3>). For a name that itself contains '::' outside '<>', " +
+				"such as a demangled `dynamic_initializer_for_'X::y'', pass 'namespace': then " +
+				"new_name is used as is. For decompiler locals and parameters use set_variable.",
 			Schema.object()
 					.program()
 					.target("Symbol or address to rename")
 					.string("new_name", "The new name, optionally qualified with '::'.")
+					.string("namespace",
+						"Namespace or class to put the symbol in ('ns::Class'; empty for the " +
+							"global namespace). When given, new_name is not split at '::'.")
+					.choice("source", SOURCE_DOC, SOURCES)
 					.required("new_name")
 					.build(),
 			ToolDef.Hints.WRITE, args -> rename(ctx.program(args), args)));
@@ -108,6 +161,7 @@ public final class WriteTools {
 					.string("calling_convention",
 						"Calling convention to set, e.g. '__stdcall' or '__thiscall'; " +
 							"'default' for the compiler's default.")
+					.choice("source", SOURCE_DOC, SOURCES)
 					.build(),
 			ToolDef.Hints.WRITE, args -> setSignature(ctx.program(args), args)));
 
@@ -121,6 +175,7 @@ public final class WriteTools {
 					.string("new_name", "New name (optional if only changing the type).")
 					.string("type",
 						"New data type, e.g. 'uint', 'Packet *', 'char[16]' (optional).")
+					.choice("source", SOURCE_DOC, SOURCES)
 					.required("variable")
 					.build(),
 			ToolDef.Hints.WRITE, args -> setVariable(ctx, ctx.program(args), args)));
@@ -191,6 +246,25 @@ public final class WriteTools {
 	private static ToolResult rename(Program p, ToolArgs args) {
 		String target = args.requireString("target");
 		String newName = args.requireString("new_name").trim();
+		SourceType source = source(args);
+		// The namespace path and the simple name. Without 'namespace', the new name is split as
+		// Ghidra splits symbol paths: at '::' outside template arguments.
+		List<String> path;
+		String simple;
+		boolean moves;
+		if (args.asMap().containsKey("namespace")) {
+			String nsArg = args.string("namespace", "").trim();
+			path = nsArg.isEmpty() || nsArg.equals("::") ? List.of()
+					: SymbolPathParser.parse(nsArg);
+			simple = newName;
+			moves = true;
+		}
+		else {
+			List<String> parts = SymbolPathParser.parse(newName);
+			path = parts.subList(0, parts.size() - 1);
+			simple = parts.get(parts.size() - 1);
+			moves = !path.isEmpty();
+		}
 		Targets.Located loc = Targets.locate(p, target);
 		SymbolTable st = p.getSymbolTable();
 		Symbol sym = loc.function() != null ? loc.function().getSymbol()
@@ -200,22 +274,14 @@ public final class WriteTools {
 		Symbol result =
 			Writes.run(p, "rename " + (oldName != null ? oldName : Fmt.addr(loc.address())) +
 				" to " + newName, () -> {
-					Namespace ns = sym != null ? sym.getParentNamespace() : p.getGlobalNamespace();
-					String simple = newName;
-					int sep = newName.lastIndexOf("::");
-					if (sep > 0) {
-						ns = NamespaceUtils.createNamespaceHierarchy(newName.substring(0, sep),
-							null, p,
-							SourceType.USER_DEFINED);
-						simple = newName.substring(sep + 2);
-					}
+					Namespace ns = moves ? namespaces(p, path, source)
+							: sym != null ? sym.getParentNamespace() : p.getGlobalNamespace();
 					if (sym == null || sym.isDynamic()) {
-						Symbol label =
-							st.createLabel(loc.address(), simple, ns, SourceType.USER_DEFINED);
+						Symbol label = st.createLabel(loc.address(), simple, ns, source);
 						label.setPrimary();
 						return label;
 					}
-					sym.setNameAndNamespace(simple, ns, SourceType.USER_DEFINED);
+					sym.setNameAndNamespace(simple, ns, source);
 					return sym;
 				});
 		Map<String, Object> out = new LinkedHashMap<>();
@@ -295,6 +361,7 @@ public final class WriteTools {
 		}
 		FunctionDefinitionDataType parsed = def;
 		String convention = cc;
+		SourceType source = source(args);
 		Writes.run(p, "set signature of " + Fmt.qualified(f), () -> {
 			if (parsed == null) {
 				f.setCallingConvention(convention); // the convention only, nothing else
@@ -304,7 +371,7 @@ public final class WriteTools {
 				parsed.setCallingConvention(convention);
 			}
 			ApplyFunctionSignatureCmd cmd = new ApplyFunctionSignatureCmd(f.getEntryPoint(),
-				parsed, SourceType.USER_DEFINED, convention == null, false,
+				parsed, source, convention == null, false,
 				DataTypeConflictHandler.DEFAULT_HANDLER,
 				ghidra.app.cmd.function.FunctionRenameOption.NO_CHANGE);
 			if (!cmd.applyTo(p, TaskMonitor.DUMMY)) {
@@ -410,6 +477,7 @@ public final class WriteTools {
 		DataType dt = typeText == null || typeText.isBlank() ? null : Types.parse(p, typeText);
 		HighSymbol target = hs;
 		String finalName = newName == null || newName.isBlank() ? null : newName.trim();
+		SourceType source = source(args);
 		Writes.run(p, "update variable " + varName + " in " + Fmt.qualified(f), () -> {
 			if (needsFullCommit(target, hf)) {
 				// Same as Ghidra's decompiler rename: commit all parameters first so the
@@ -417,7 +485,7 @@ public final class WriteTools {
 				HighFunctionDBUtil.commitParamsToDatabase(hf, false, ReturnCommitOption.NO_COMMIT,
 					f.getSignatureSource());
 			}
-			HighFunctionDBUtil.updateDBVariable(target, finalName, dt, SourceType.USER_DEFINED);
+			HighFunctionDBUtil.updateDBVariable(target, finalName, dt, source);
 			return null;
 		});
 		Map<String, Object> out = Fmt.funcRef(f);

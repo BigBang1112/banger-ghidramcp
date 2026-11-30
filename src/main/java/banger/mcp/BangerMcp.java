@@ -13,6 +13,7 @@ import banger.mcp.tools.FunctionTools;
 import banger.mcp.tools.JobTools;
 import banger.mcp.tools.ListingTools;
 import banger.mcp.tools.MemoryTools;
+import banger.mcp.tools.RepairTools;
 import banger.mcp.tools.ScriptTools;
 import banger.mcp.tools.SymbolTools;
 import banger.mcp.tools.VtPipelineTools;
@@ -43,7 +44,10 @@ public final class BangerMcp {
 		defaults to the active program. Lists are paged: pass next_cursor back as 'cursor'.
 		Edits (rename, set_comment, set_signature, set_variable, set_data_type, define_types, \
 		create_function, delete_function, set_bookmark, delete_bookmark) are each one undo step labelled 'MCP: ...'; use batch_annotate for many related edits \
-		and undo to revert your own last edit. Programs not open in a Ghidra window need \
+		and undo to revert your own last edit. Pass source=imported when repairing what \
+		symbols or a port brought in. After porting symbols, demangle fixes functions still \
+		named by mangled names and resolve_type_conflicts merges '.conflict' type copies. \
+		Programs not open in a Ghidra window need \
 		save_program to keep changes. For anything the tools do not cover, run_script runs \
 		Java against a program if the user has allowed scripts.
 		Long operations (vt_run_pipeline, vt_run_correlator, reports) run as jobs and can take \
@@ -106,6 +110,7 @@ public final class BangerMcp {
 		MemoryTools.register(registry, ctx);
 		WriteTools.register(registry, ctx);
 		ListingTools.register(registry, ctx);
+		RepairTools.register(registry, ctx);
 		JobTools.register(registry, ctx);
 		ScriptTools.register(registry, ctx);
 		VtTools.register(registry, ctx);
