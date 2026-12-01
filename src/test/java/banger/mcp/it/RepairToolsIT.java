@@ -163,6 +163,7 @@ class RepairToolsIT {
 		try {
 			StructureDataType small = new StructureDataType(cat, "Thing", 0, dtm);
 			small.add(CharDataType.dataType, "c", null);
+			small.add(CharDataType.dataType, "d", null);
 			DataType original = dtm.addDataType(small, DataTypeConflictHandler.DEFAULT_HANDLER);
 			StructureDataType full = new StructureDataType(cat, "Thing", 0, dtm);
 			full.add(IntegerDataType.dataType, "a", null);

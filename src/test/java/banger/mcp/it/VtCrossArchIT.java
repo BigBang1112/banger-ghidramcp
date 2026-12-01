@@ -395,6 +395,51 @@ class VtCrossArchIT {
 		assertEquals(plate, String.valueOf(f.getComment()));
 	}
 
+	/**
+	 * A method ported to a 32-bit function that analysis marked __fastcall (as it often does
+	 * for MSVC methods): the formal signature leaves 'this' out, so under __fastcall the first
+	 * parameter would take its place. It becomes __thiscall. A signature whose parameters do
+	 * not take the bytes the function pops is reported, not applied.
+	 */
+	@Test
+	@Order(12)
+	void methodsKeepThisAndMustFitTheStack() {
+		Program x86 = program(X86);
+		Function area = function(x86, "fixture::Rectangle::area");
+		String addr = "0x" + area.getEntryPoint();
+		String match = null;
+		for (var e : obj("vt_matches", Map.of("session", "xa_session", "query", "Rectangle::area",
+			"status", "accepted", "type", "function")).getAsJsonArray("matches")) {
+			JsonObject o = e.getAsJsonObject();
+			if (o.get("source").getAsString().equals("fixture::Rectangle::area")) {
+				match = o.get("match").getAsString();
+			}
+		}
+		assertTrue(match != null, "accepted match for Rectangle::area");
+		obj("set_signature",
+			Map.of("program", X86, "target", addr, "calling_convention", "__fastcall"));
+		assertEquals("__fastcall", area.getCallingConventionName());
+
+		JsonObject r = obj("vt_apply_markup", Map.of("session", "xa_session", "matches",
+			List.of(match), "markup", "function_signature"));
+		assertEquals(1, r.getAsJsonObject("applied").get("function_signature").getAsInt(),
+			r.toString());
+		assertEquals("__thiscall", area.getCallingConventionName());
+		assertEquals(1, area.getParameterCount(), area.getPrototypeString(false, false));
+		assertTrue(area.getParameter(0).isAutoParameter(), "this");
+		assertEquals(4, area.getParameter(0).getDataType().getLength());
+
+		// The x64 build gets a parameter the x86 one does not have: ret pops nothing.
+		obj("set_signature", Map.of("program", X64, "target", "fixture::Rectangle::area",
+			"signature", "double area(int extra)"));
+		JsonObject bad = obj("vt_apply_markup", Map.of("session", "xa_session", "matches",
+			List.of(match), "markup", "function_signature"));
+		assertFalse(bad.getAsJsonObject("applied").has("function_signature"), bad.toString());
+		assertTrue(bad.getAsJsonArray("problems").toString().contains("do not fit"),
+			bad.toString());
+		assertEquals(1, area.getParameterCount(), area.getPrototypeString(false, false));
+	}
+
 	private static void put(Program p, ghidra.program.model.address.Address a,
 			ghidra.program.model.data.DataType t) {
 		banger.mcp.ghidra.Writes.run(p, "test data type",

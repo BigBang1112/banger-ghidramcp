@@ -161,8 +161,11 @@ public final class RepairTools {
 		return ToolResult.json(ctx.jobs().await(job.id(), wait).describe());
 	}
 
+	/** MSVC '?...', or Itanium '_Z' + nested name, length, local or substitution. */
+	private static final Pattern ITANIUM = Pattern.compile("^_{1,2}Z[NLSTZ0-9].*");
+
 	static boolean looksMangled(String name) {
-		return name.startsWith("?") || name.startsWith("_Z") || name.startsWith("__Z");
+		return name.startsWith("?") || ITANIUM.matcher(name).matches();
 	}
 
 	/** A symbol the analyzer would consider: named, global, not external, mangled. */
@@ -486,6 +489,7 @@ public final class RepairTools {
 	private static Map<String, Object> runConflicts(Program p, List<String> only,
 			String category, String keep, boolean dryRun, TaskMonitor monitor) throws Exception {
 		DataTypeManager dtm = p.getDataTypeManager();
+		int pointerSize = p.getDefaultPointerSize();
 		monitor.setMessage("finding .conflict types");
 		Map<String, Group> groups = new TreeMap<>();
 		for (Iterator<DataType> it = dtm.getAllDataTypes(); it.hasNext();) {
@@ -550,7 +554,11 @@ public final class RepairTools {
 						continue;
 					}
 					dropped.add(describe(d));
-					if (content(d)[0] > 0 && compareContent(d, winner) != 0) {
+					// Worth a look only if the dropped copy knew something: more than the
+					// single pointer-sized field (a vtable pointer) a stub for a class has.
+					long fields = content(d)[0];
+					boolean stub = fields == 1 && d.getLength() <= pointerSize;
+					if (fields > 0 && !stub && compareContent(d, winner) != 0) {
 						check = true;
 					}
 				}
