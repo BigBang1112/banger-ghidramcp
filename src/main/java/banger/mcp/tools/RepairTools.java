@@ -35,6 +35,7 @@ import ghidra.program.model.data.DataType;
 import ghidra.program.model.data.DataTypeManager;
 import ghidra.program.model.data.DataTypePath;
 import ghidra.program.model.data.Enum;
+import ghidra.program.model.data.FunctionDefinition;
 import ghidra.program.model.data.Structure;
 import ghidra.program.model.data.TypeDef;
 import ghidra.program.model.data.Undefined;
@@ -60,6 +61,7 @@ public final class RepairTools {
 	private static final int LISTED = 50;
 	private static final int MAX_TARGETS = 1000;
 	private static final Pattern CONFLICT = Pattern.compile("^(.+)\\.conflict\\d*$");
+	private static final Pattern CONFLICT_SUFFIX = Pattern.compile("\\.conflict\\d*");
 
 	private RepairTools() {
 	}
@@ -102,7 +104,7 @@ public final class RepairTools {
 				"which takes the plain name. keep=most_defined (default) keeps the copy with the " +
 				"most defined fields, so an empty placeholder (as the demangler creates) loses " +
 				"to a real layout; keep=original or keep=conflict decides the same way for " +
-				"every type. Covers structures, unions, enums and typedefs. Pass types or " +
+				"every type. Covers structures, unions, enums, typedefs and function definitions (the one with the most parameters wins). Pass types or " +
 				"category to merge only some, and dry_run to see the decisions first. Types " +
 				"flagged 'check' dropped a copy with fields of its own: compare the two. " +
 				"Destructive: needs 'Allow Destructive Operations'; undo reverts it. Runs as a " +
@@ -430,6 +432,9 @@ public final class RepairTools {
 		if (dt instanceof TypeDef) {
 			return "typedef";
 		}
+		if (dt instanceof FunctionDefinition) {
+			return "function definition";
+		}
 		return null;
 	}
 
@@ -451,7 +456,23 @@ public final class RepairTools {
 				base != null && base != DataType.DEFAULT && !Undefined.isUndefined(base);
 			return new long[] { known ? 1 : 0, t.getLength() };
 		}
+		if (dt instanceof FunctionDefinition f) {
+			// Parameters, and a known return type; a prototype has no size.
+			DataType r = f.getReturnType();
+			boolean known = r != null && r != DataType.DEFAULT && !Undefined.isUndefined(r);
+			return new long[] { f.getArguments().length + (known ? 1 : 0), 0 };
+		}
 		return new long[] { 0, dt.getLength() };
+	}
+
+	/** A function definition's prototype without its own name, types by plain name. */
+	private static String prototype(FunctionDefinition f) {
+		StringBuilder b = new StringBuilder(f.getReturnType().getName()).append('(');
+		for (var arg : f.getArguments()) {
+			b.append(arg.getDataType().getName()).append(',');
+		}
+		b.append(f.hasVarArgs() ? "..." : "").append(')').append(f.getCallingConventionName());
+		return CONFLICT_SUFFIX.matcher(b).replaceAll("");
 	}
 
 	private static int compareContent(DataType a, DataType b) {
@@ -558,7 +579,13 @@ public final class RepairTools {
 					// single pointer-sized field (a vtable pointer) a stub for a class has.
 					long fields = content(d)[0];
 					boolean stub = fields == 1 && d.getLength() <= pointerSize;
-					if (fields > 0 && !stub && compareContent(d, winner) != 0) {
+					if (d instanceof FunctionDefinition fd) {
+						// Same counts can still be other types: compare the prototypes.
+						if (!prototype(fd).equals(prototype((FunctionDefinition) winner))) {
+							check = true;
+						}
+					}
+					else if (fields > 0 && !stub && compareContent(d, winner) != 0) {
 						check = true;
 					}
 				}

@@ -31,6 +31,7 @@ import ghidra.feature.vt.api.main.VTAssociationStatus;
 import ghidra.feature.vt.api.main.VTMarkupItem;
 import ghidra.feature.vt.api.main.VTMarkupItemApplyActionType;
 import ghidra.feature.vt.api.main.VTMarkupItemStatus;
+import ghidra.feature.vt.api.markuptype.FunctionNameMarkupType;
 import ghidra.feature.vt.api.markuptype.LabelMarkupType;
 import ghidra.feature.vt.api.util.VersionTrackingApplyException;
 import ghidra.program.model.address.Address;
@@ -458,5 +459,83 @@ class VtToolsIT {
 	void jobsAreListed() {
 		assertTrue(obj("job_status", Map.of()).getAsJsonArray("jobs").size() >= 2);
 		assertTrue(s.callRaw("job_status", Map.of("job_id", "job-999")).isError());
+	}
+
+	/**
+	 * Ghidra applies a markup item once. When the source improves afterwards, only 'reapply'
+	 * brings the improvement over: it takes back the earlier apply and applies the source's
+	 * current value.
+	 */
+	@Test
+	@Order(11)
+	void reapplyBringsSourceImprovementsOver() throws Exception {
+		Program v1 = s.program;
+		Program v2 = s.context.programs().resolve("vt_v2.exe");
+		String[] pair = colorMatch.split("->");
+		Address src = v1.getAddressFactory().getAddress(pair[0]);
+		Address dst = v2.getAddressFactory().getAddress(pair[1]);
+		Map<String, Object> nameOnly =
+			Map.of("matches", List.of(colorMatch), "markup", "function_name", "mode", "replace");
+
+		JsonObject first = obj("vt_apply_markup", nameOnly);
+		assertEquals(1, first.getAsJsonObject("applied").get("function_name").getAsInt(),
+			first.toString());
+		assertFalse(first.has("reapplied"), first.toString());
+		assertEquals("fixture::color_for_index",
+			v2.getFunctionManager().getFunctionAt(dst).getName(true));
+
+		int t1 = v1.startTransaction("test: better source name");
+		try {
+			v1.getFunctionManager()
+					.getFunctionAt(src)
+					.setName("color_from_palette", SourceType.USER_DEFINED);
+		}
+		finally {
+			v1.endTransaction(t1, true);
+		}
+		try {
+			// Without reapply the item counts as applied and is skipped.
+			JsonObject skipped = obj("vt_apply_markup", nameOnly);
+			assertFalse(skipped.getAsJsonObject("applied").has("function_name"),
+				skipped.toString());
+			assertEquals("fixture::color_for_index",
+				v2.getFunctionManager().getFunctionAt(dst).getName(true));
+
+			// With it the source's current name replaces what version tracking put there, also
+			// in a mode that otherwise keeps real names.
+			JsonObject again = obj("vt_apply_markup", Map.of("matches", List.of(colorMatch),
+				"markup", "function_name", "mode", "replace_default_only", "reapply", true));
+			assertEquals(1, again.get("reapplied").getAsInt(), again.toString());
+			assertEquals(1, again.getAsJsonObject("applied").get("function_name").getAsInt(),
+				again.toString());
+			assertEquals("fixture::color_from_palette",
+				v2.getFunctionManager().getFunctionAt(dst).getName(true));
+
+			// Unapplying still goes back to the destination's own name from before the first
+			// apply, not to the name the first apply brought.
+			VTSessionDB session =
+				s.context.service(VtSessions.class, () -> new VtSessions(s.context))
+						.resolve("it_session");
+			int tx = session.startTransaction("test: unapply");
+			try {
+				for (VTAssociation a : session.getAssociationManager().getAssociations()) {
+					if (a.getSourceAddress().equals(src) && a.getDestinationAddress().equals(dst)) {
+						for (VTMarkupItem item : a.getMarkupItems(TaskMonitor.DUMMY)) {
+							if (item.getMarkupType() == FunctionNameMarkupType.INSTANCE) {
+								item.unapply();
+							}
+						}
+					}
+				}
+			}
+			finally {
+				session.endTransaction(tx, true);
+			}
+			assertEquals("fixture::choose_color",
+				v2.getFunctionManager().getFunctionAt(dst).getName(true));
+		}
+		finally {
+			v1.undo();
+		}
 	}
 }

@@ -23,7 +23,10 @@ import ghidra.program.model.data.CharDataType;
 import ghidra.program.model.data.DataType;
 import ghidra.program.model.data.DataTypeConflictHandler;
 import ghidra.program.model.data.DataTypeManager;
+import ghidra.program.model.data.FunctionDefinition;
+import ghidra.program.model.data.FunctionDefinitionDataType;
 import ghidra.program.model.data.IntegerDataType;
+import ghidra.program.model.data.ParameterDefinitionImpl;
 import ghidra.program.model.data.PointerDataType;
 import ghidra.program.model.data.Structure;
 import ghidra.program.model.data.StructureDataType;
@@ -204,6 +207,53 @@ class RepairToolsIT {
 
 		undo("merge 1 .conflict types");
 		assertTrue(dtm.getDataType(cat, "Thing.conflict") != null);
+		s.program.undo(); // the test's own setup
+		assertNull(dtm.getDataType(cat, "Holder"));
+	}
+
+	@Test
+	void conflictFunctionDefinitionsMerge() throws Exception {
+		DataTypeManager dtm = s.program.getDataTypeManager();
+		CategoryPath cat = new CategoryPath("/repair_it_fn");
+		int tx = s.program.startTransaction("test: conflicting function definitions");
+		try {
+			FunctionDefinitionDataType one = new FunctionDefinitionDataType(cat, "Callback", dtm);
+			one.setReturnType(IntegerDataType.dataType);
+			one.setArguments(new ParameterDefinitionImpl("x", IntegerDataType.dataType, null));
+			DataType original = dtm.addDataType(one, DataTypeConflictHandler.DEFAULT_HANDLER);
+			FunctionDefinitionDataType two = new FunctionDefinitionDataType(cat, "Callback", dtm);
+			two.setReturnType(IntegerDataType.dataType);
+			two.setArguments(new ParameterDefinitionImpl("x", IntegerDataType.dataType, null),
+				new ParameterDefinitionImpl("arg", new PointerDataType(dtm), null));
+			DataType copy = dtm.addDataType(two, DataTypeConflictHandler.DEFAULT_HANDLER);
+			assertEquals("Callback.conflict", copy.getName());
+			// A copy whose original is gone only takes the plain name back.
+			FunctionDefinitionDataType lone =
+				new FunctionDefinitionDataType(cat, "Lone.conflict", dtm);
+			dtm.addDataType(lone, DataTypeConflictHandler.DEFAULT_HANDLER);
+			StructureDataType holder = new StructureDataType(cat, "Holder", 0, dtm);
+			holder.add(new PointerDataType(original, dtm), "first", null);
+			holder.add(new PointerDataType(copy, dtm), "second", null);
+			dtm.addDataType(holder, DataTypeConflictHandler.DEFAULT_HANDLER);
+		}
+		finally {
+			s.program.endTransaction(tx, true);
+		}
+		s.policy.destructive = true;
+
+		JsonObject r = job("resolve_type_conflicts", Map.of("category", "/repair_it_fn"));
+		assertEquals(2, r.get("merged").getAsInt(), r.toString());
+		assertEquals(1, r.get("renamed_only").getAsInt(), r.toString());
+		assertEquals(1, r.get("to_check").getAsInt(), "the prototypes differ: " + r);
+		FunctionDefinition cb = (FunctionDefinition) dtm.getDataType(cat, "Callback");
+		assertEquals(2, cb.getArguments().length, "the one with more parameters is kept");
+		assertNull(dtm.getDataType(cat, "Callback.conflict"));
+		assertTrue(dtm.getDataType(cat, "Lone") != null, r.toString());
+		Structure holder = (Structure) dtm.getDataType(cat, "Holder");
+		assertEquals("Callback *", holder.getComponent(0).getDataType().getName());
+		assertEquals("Callback *", holder.getComponent(1).getDataType().getName());
+
+		undo("merge 2 .conflict types");
 		s.program.undo(); // the test's own setup
 		assertNull(dtm.getDataType(cat, "Holder"));
 	}

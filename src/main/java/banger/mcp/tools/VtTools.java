@@ -210,6 +210,15 @@ public final class VtTools {
 						"default", "replace", "replace_default_only", "add")
 					.bool("use_source_namespace",
 						"Move renamed functions into the source's namespace (default true).")
+					.bool("reapply",
+						"Apply again markup that was applied before, so that what the source " +
+							"gained since (a better name, signature or type) reaches the " +
+							"destination; without it such items are skipped. Each item is first " +
+							"unapplied, which restores the destination's value from before the " +
+							"first apply, and then applied with the source's current value, " +
+							"replacing it whatever the mode (the destination held what version " +
+							"tracking put there). Changes made to those destinations since the " +
+							"first apply are lost. Default false.")
 					.anyObject("destinations",
 						"Where markup goes when it cannot be found automatically (listed under " +
 							"problems): {\"<source address>\": \"<destination address or " +
@@ -980,9 +989,10 @@ public final class VtTools {
 		Set<VTMarkupType> kinds = kinds(args.string("markup", null));
 		String mode = args.string("mode", "default").toLowerCase(Locale.ROOT);
 		boolean sourceNamespace = args.bool("use_source_namespace", true);
+		boolean reapply = args.bool("reapply", false);
 		Map<String, Integer> applied = new LinkedHashMap<>();
 		List<Map<String, Object>> problems = new ArrayList<>();
-		int[] counts = { 0, 0, 0 }; // accepted now, skipped items, matches touched
+		int[] counts = { 0, 0, 0, 0 }; // accepted now, skipped items, matches touched, reapplied
 		// Across architectures, signatures and data types go through the type porter.
 		CrossArchMarkup cross =
 			Preflight.isCrossArchitecture(s.getSourceProgram(), s.getDestinationProgram())
@@ -1023,7 +1033,8 @@ public final class VtTools {
 					if (!kinds.contains(t)) {
 						continue;
 					}
-					if (!item.canApply()) {
+					boolean again = reapply && item.canUnapply();
+					if (!item.canApply() && !again) {
 						counts[1]++; // already applied, identical, or nothing to apply
 						continue;
 					}
@@ -1044,6 +1055,30 @@ public final class VtTools {
 						continue;
 					}
 					VTMarkupItemApplyActionType act = action(mode, t);
+					if (again) {
+						// Ghidra applies an item once: take back what it applied, then apply the
+						// source's current value. The destination held version tracking's value,
+						// not someone's choice, so it is replaced whatever the mode.
+						Address dest = item.getDestinationAddress();
+						try {
+							item.unapply();
+						}
+						catch (Exception e) {
+							problems.add(Map.of("match", id(a), "kind", kindName(t), "reason",
+								"cannot unapply for reapply: " + e.getMessage()));
+							continue;
+						}
+						if (item.getDestinationAddress() == null && dest != null) {
+							item.setDefaultDestinationAddress(dest, "reapply"); // reset by unapply
+						}
+						if (!item.canApply()) {
+							counts[1]++; // the restored value already equals the source's
+							continue;
+						}
+						if (act == VTMarkupItemApplyActionType.REPLACE_DEFAULT_ONLY) {
+							act = VTMarkupItemApplyActionType.REPLACE;
+						}
+					}
 					boolean crossPath =
 						cross != null && (t == FunctionSignatureMarkupType.INSTANCE ||
 							t == DataTypeMarkupType.INSTANCE);
@@ -1077,6 +1112,7 @@ public final class VtTools {
 								continue;
 							}
 							applied.merge(kindName(t), 1, Integer::sum);
+							counts[3] += again ? 1 : 0;
 						}
 						catch (Exception e) {
 							problems.add(Map.of("match", id(a), "kind", kindName(t), "reason",
@@ -1088,6 +1124,7 @@ public final class VtTools {
 						item.apply(act, applyOptions(t, act, sourceNamespace));
 						if (item.getStatus().isUnappliable()) { // ADDED or REPLACED
 							applied.merge(kindName(t), 1, Integer::sum);
+							counts[3] += again ? 1 : 0;
 						}
 						else {
 							counts[1]++; // declined, e.g. replace_default_only on a real name
@@ -1113,6 +1150,9 @@ public final class VtTools {
 		out.put("newly_accepted", counts[0]);
 		out.put("applied", applied);
 		out.put("skipped_items", counts[1]);
+		if (reapply) {
+			out.put("reapplied", counts[3]);
+		}
 		if (cross != null) {
 			out.put("cross_architecture", true);
 			// Every ported composite is listed by vt_port_types; here only the ones to look at.
