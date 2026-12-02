@@ -1055,10 +1055,19 @@ public final class VtTools {
 						continue;
 					}
 					VTMarkupItemApplyActionType act = action(mode, t);
-					if (again) {
+					boolean crossPath =
+						cross != null && (t == FunctionSignatureMarkupType.INSTANCE ||
+							t == DataTypeMarkupType.INSTANCE);
+					if (again && act == VTMarkupItemApplyActionType.REPLACE_DEFAULT_ONLY) {
+						// The destination holds version tracking's value, not someone's choice,
+						// so it is replaced whatever the mode.
+						act = VTMarkupItemApplyActionType.REPLACE;
+					}
+					if (again && !crossPath) {
 						// Ghidra applies an item once: take back what it applied, then apply the
-						// source's current value. The destination held version tracking's value,
-						// not someone's choice, so it is replaced whatever the mode.
+						// source's current value. (The cross-architecture path does not go by
+						// the item's status, and may refuse a signature: it is not unapplied,
+						// so a refusal leaves the destination as it was.)
 						Address dest = item.getDestinationAddress();
 						try {
 							item.unapply();
@@ -1075,13 +1084,7 @@ public final class VtTools {
 							counts[1]++; // the restored value already equals the source's
 							continue;
 						}
-						if (act == VTMarkupItemApplyActionType.REPLACE_DEFAULT_ONLY) {
-							act = VTMarkupItemApplyActionType.REPLACE;
-						}
 					}
-					boolean crossPath =
-						cross != null && (t == FunctionSignatureMarkupType.INSTANCE ||
-							t == DataTypeMarkupType.INSTANCE);
 					if (act == VTMarkupItemApplyActionType.REPLACE_DEFAULT_ONLY &&
 						(crossPath || !item.supportsApplyAction(act))) {
 						// Ghidra has no replace-default-only for this kind (signatures, comments),
@@ -1132,7 +1135,10 @@ public final class VtTools {
 					}
 					catch (Exception e) {
 						problems.add(Map.of("match", id(a), "kind", kindName(t), "reason",
-							String.valueOf(e.getMessage())));
+							String.valueOf(e.getMessage()) + (again
+									? " (reapply: the earlier apply was taken back, so the " +
+										"destination has its value from before it)"
+									: "")));
 					}
 				}
 			}
