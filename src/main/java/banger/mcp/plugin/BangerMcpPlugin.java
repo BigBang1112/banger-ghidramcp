@@ -3,6 +3,7 @@ package banger.mcp.plugin;
 import java.awt.datatransfer.StringSelection;
 import java.util.function.Consumer;
 
+import banger.mcp.ToolProfile;
 import banger.mcp.ghidra.UiContext;
 import banger.mcp.server.ServerInfo;
 import docking.action.builder.ActionBuilder;
@@ -44,6 +45,7 @@ public class BangerMcpPlugin extends ProgramPlugin
 
 	static final String OPTIONS = "BangerMCP";
 	static final String O_PORT = "Port";
+	static final String O_PROFILE = "Tool Profile";
 	static final String O_AUTOSTART = "Start Automatically";
 	static final String O_WRITES = "Allow Write Operations";
 	static final String O_DESTRUCTIVE = "Allow Destructive Operations";
@@ -133,6 +135,8 @@ public class BangerMcpPlugin extends ProgramPlugin
 				" environment variable overrides it.");
 		options.registerOption(O_AUTOSTART, Settings.DEFAULTS.autoStart(), help,
 			"Start the server when Ghidra starts. It runs without CodeBrowser or any tool open.");
+		options.registerOption(O_PROFILE, Settings.DEFAULTS.profile(), help,
+			"Choose full, core, or version-tracking. Changing the catalog restarts the server.");
 		options.registerOption(O_WRITES, Settings.DEFAULTS.allowWrites(), help,
 			"Allow tools that modify programs (rename, comments, types...). Every edit can be undone.");
 		options.registerOption(O_DESTRUCTIVE, Settings.DEFAULTS.allowDestructive(), help,
@@ -164,6 +168,9 @@ public class BangerMcpPlugin extends ProgramPlugin
 		try {
 			if (opts.getInt(O_PORT, -1) != s.port()) {
 				opts.setInt(O_PORT, s.port());
+			}
+			if (opts.getEnum(O_PROFILE, ToolProfile.FULL) != s.profile()) {
+				opts.setEnum(O_PROFILE, s.profile());
 			}
 			setIfDifferent(opts, O_AUTOSTART, s.autoStart());
 			setIfDifferent(opts, O_WRITES, s.allowWrites());
@@ -198,6 +205,7 @@ public class BangerMcpPlugin extends ProgramPlugin
 	static Settings withOption(Settings s, String name, Object value) {
 		return switch (name) {
 			case O_PORT -> value instanceof Integer port ? s.withPort(port) : s;
+			case O_PROFILE -> value instanceof ToolProfile p ? s.withProfile(p) : s;
 			case O_AUTOSTART -> value instanceof Boolean b ? s.withAutoStart(b) : s;
 			case O_WRITES -> value instanceof Boolean b ? s.withAllowWrites(b) : s;
 			case O_DESTRUCTIVE -> value instanceof Boolean b ? s.withAllowDestructive(b) : s;

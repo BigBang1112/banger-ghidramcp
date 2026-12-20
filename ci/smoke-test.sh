@@ -4,6 +4,7 @@
 #
 # Usage: ci/smoke-test.sh <ghidra-install-dir> <extension-zip> <fixture-v1> [fixture-v2]
 # SMOKE_DEBUG=dwarf (default) or pdb: which debug info the fixtures carry.
+# SMOKE_PROFILE=full (default), core, or version-tracking: which tool catalog to serve.
 set -euo pipefail
 
 GHIDRA="$1"
@@ -11,6 +12,7 @@ ZIP="$2"
 V1="$3"
 V2="${4:-}"
 PORT="${SMOKE_PORT:-8799}"
+PROFILE="${SMOKE_PROFILE:-full}"
 WORK="$(mktemp -d)"
 SERVER_PID=""
 trap '[ -n "$SERVER_PID" ] && kill "$SERVER_PID" 2>/dev/null; rm -rf "$WORK" 2>/dev/null || true' EXIT
@@ -50,11 +52,12 @@ grep -q "Import succeeded" "$WORK/import.log"
 v1name="$(basename "$V1")"
 log="$WORK/serve.log"
 headless "$(win "$WORK/project")" smoke -process "$v1name" -noanalysis \
-	-postScript BangerMcpServe.java port="$PORT" seconds="${SMOKE_SECONDS:-300}" > "$log" 2>&1 &
+	-postScript BangerMcpServe.java port="$PORT" seconds="${SMOKE_SECONDS:-300}" \
+	profile="$PROFILE" > "$log" 2>&1 &
 SERVER_PID=$!
 
 for _ in $(seq 1 240); do
-	grep -q "BangerMCP listening" "$log" && break
+	grep -qF ", $PROFILE, " "$log" && break
 	if ! kill -0 "$SERVER_PID" 2>/dev/null; then
 		cat "$log"
 		echo "Headless Ghidra exited before the server started" >&2
@@ -62,7 +65,7 @@ for _ in $(seq 1 240); do
 	fi
 	sleep 0.5
 done
-grep "BangerMCP listening" "$log" || { cat "$log"; exit 1; }
+grep -F ", $PROFILE, " "$log" || { cat "$log"; exit 1; }
 
 rpc() {
 	curl -fsS --connect-timeout 5 --max-time 90 \
@@ -92,6 +95,11 @@ if [[ -z "$V2" ]]; then
 	expect "discover fixture" "$(call list_programs '{}')" "$v1name"
 	debug="${SMOKE_DEBUG:-dwarf}"
 	expect "$debug applied" "$(call program_info "{\"program\":\"$v1name\"}")" "${debug}_loaded\\\\\":true"
+	if [[ "$PROFILE" == core ]]; then
+		edit="{\"program\":\"$v1name\",\"operations\":[{\"tool\":\"set_comment\",\"args\":{\"target\":\"fixture::checksum\",\"comment\":\"Connector smoke test\"}}]}"
+		expect "core annotation" "$(call batch_annotate "$edit")" '\\"applied\\":1'
+		expect "undo annotation" "$(call undo "{\"program\":\"$v1name\"}")" '\\"undone\\":'
+	fi
 else
 	v2name="$(basename "$V2")"
 	expect "custom correlators discovered" "$(call vt_list_correlators '{}')" 'BangerMCP: Exact Mangled Name Match'

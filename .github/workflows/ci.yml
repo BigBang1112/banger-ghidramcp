@@ -69,10 +69,14 @@ jobs:
         run: bash ./gradlew --no-daemon spotlessCheck test buildExtension
 
       - name: Connector install smoke test
+        env:
+          SMOKE_PROFILE: core
         run: |
           bash ci/smoke-test.sh "$GHIDRA_INSTALL_DIR" dist/*.zip test-fixtures/symbols/fixture_dwarf
 
       - name: Version Tracking install smoke test
+        env:
+          SMOKE_PROFILE: version-tracking
         run: |
           bash ci/smoke-test.sh "$GHIDRA_INSTALL_DIR" dist/*.zip \
             test-fixtures/symbols/fixture_dwarf test-fixtures/symbols/fixture_dwarf_v2
@@ -141,6 +145,7 @@ jobs:
       - name: Connector install smoke test (PE + PDB)
         env:
           SMOKE_DEBUG: pdb
+          SMOKE_PROFILE: core
         run: |
           f="$(pwd)/test-fixtures/symbols"
           bash ci/smoke-test.sh "$(cygpath -u "$GHIDRA_INSTALL_DIR")" dist/*.zip "$f/fixture.exe"
@@ -148,6 +153,7 @@ jobs:
       - name: Version Tracking install smoke test (PE + PDB)
         env:
           SMOKE_DEBUG: pdb
+          SMOKE_PROFILE: version-tracking
         run: |
           f="$(pwd)/test-fixtures/symbols"
           bash ci/smoke-test.sh "$(cygpath -u "$GHIDRA_INSTALL_DIR")" dist/*.zip "$f/fixture.exe" "$f/fixture_v2.exe"

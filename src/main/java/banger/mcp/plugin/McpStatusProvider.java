@@ -146,7 +146,7 @@ final class McpStatusProvider extends ComponentProvider {
 			diagnostic.setText("—");
 		}
 		testConnection.setEnabled(lifecycle == State.LISTENING && probe == null);
-		tools.setText(Integer.toString(connection.toolCount()));
+		tools.setText(connection.toolCount() + " (" + connection.profile().id() + ")");
 		calls.setText(Long.toString(connection.callCount()));
 		String err = connection.error();
 		error.setText(err == null ? "none" : err);

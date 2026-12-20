@@ -3,7 +3,7 @@
 // Usage:
 //   analyzeHeadless <projectDir> <projectName> -process <program> -noanalysis \
 //       -postScript BangerMcpServe.java [port=8790] [seconds=0] [writes=true] \
-//       [destructive=false] [scripts=false] [token=<secret>]
+//       [destructive=false] [scripts=false] [token=<secret>] [profile=full]
 //
 //   port         TCP port on 127.0.0.1 (default 8790, or the BANGER_MCP_PORT environment variable)
 //   seconds      stop after this many seconds; 0 (default) serves until cancelled
@@ -12,6 +12,7 @@
 //   destructive  allow operations that remove or overwrite information (default false)
 //   scripts      allow run_script, which runs Ghidra scripts sent by the client (default false)
 //   token        require "Authorization: Bearer <token>" from clients
+//   profile      tool catalog: full (default), core, or version-tracking
 //
 // Windows .bat launchers split arguments at '=', so "port 8790" works as well as "port=8790".
 // With -process, the script runs once per program; name a single program to serve once.
@@ -22,6 +23,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import banger.mcp.BangerMcp;
+import banger.mcp.ToolProfile;
 import banger.mcp.ghidra.FixedGhidraEnv;
 import banger.mcp.server.ServerInfo;
 import banger.mcp.server.ToolPolicy;
@@ -47,6 +49,7 @@ public class BangerMcpServe extends GhidraScript {
 		boolean destructive = false;
 		boolean scripts = false;
 		String token = null;
+		ToolProfile profile = ToolProfile.FULL;
 
 		String[] args = getScriptArgs();
 		for (int i = 0; i < args.length; i++) {
@@ -71,6 +74,7 @@ public class BangerMcpServe extends GhidraScript {
 				case "destructive" -> destructive = Boolean.parseBoolean(value.trim());
 				case "scripts" -> scripts = Boolean.parseBoolean(value.trim());
 				case "token" -> token = value.trim();
+				case "profile" -> profile = ToolProfile.parse(value);
 				default -> throw new IllegalArgumentException("Unknown argument: " + key);
 			}
 		}
@@ -101,10 +105,11 @@ public class BangerMcpServe extends GhidraScript {
 		}
 		Project project = state.getProject();
 		FixedGhidraEnv env = new FixedGhidraEnv(project, programs, true);
-		BangerMcp.Server server = BangerMcp.createServer(env, port, policy, token);
+		BangerMcp.Server server = BangerMcp.createServer(env, port, policy, token, profile);
 		server.start();
 		println("BangerMCP listening on " + server.host().endpoint() + " (" +
-			ServerInfo.extensionVersion() + ", " + server.registry().list().size() +
+			ServerInfo.extensionVersion() + ", " + profile.id() + ", " +
+			server.registry().list().size() +
 			" tools, writes " + (w ? "on" : "off") +
 			", destructive " + (d ? "on" : "off") + ", scripts " + (sc ? "on" : "off") +
 			(token != null && !token.isBlank() ? ", bearer token required" : ", no bearer token") +

@@ -19,6 +19,11 @@ import ghidra.util.Swing;
 public final class GuiGhidraEnv implements GhidraEnv {
 
 	@Override
+	public boolean hasUserInterface() {
+		return true;
+	}
+
+	@Override
 	public Project project() {
 		return AppInfo.getActiveProject();
 	}

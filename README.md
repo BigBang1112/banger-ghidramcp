@@ -53,6 +53,7 @@ Settings are in **Edit → Tool Options → BangerMCP** and are shared by every 
 
 - **Port** (`8790`): the `BANGER_MCP_PORT` environment variable overrides it
 - **Start Automatically** (on): start the server when Ghidra starts
+- **Tool Profile** (`full`): select the catalog advertised to clients. A change restarts the server.
 - **Allow Write Operations** (on): renames, comments, signatures, types
 - **Allow Destructive Operations** (off): anything that overwrites existing information, such as `set_data_type` with `force`
 - **Allow Script Execution** (off): `run_script`, which runs Ghidra scripts the assistant writes. A script can do anything Ghidra can, including reading and writing your files, so turn this on only for clients you trust
@@ -65,11 +66,21 @@ analyzeHeadless <projectDir> <projectName> -process <program> -noanalysis \
     -postScript BangerMcpServe.java port=8790
 ```
 
-It serves until Ctrl+C or until a client calls `shutdown`. Optional arguments are `seconds=N`, `writes=false`, `destructive=true`, `scripts=true` and `token=<secret>`.
+It serves until Ctrl+C or until a client calls `shutdown`. Optional arguments are `seconds=N`, `writes=false`, `destructive=true`, `scripts=true`, `token=<secret>` and `profile=<name>`.
 
 Add `-readOnly` to leave the project untouched. Without it, edits are kept once you call `save_program`. Version tracking writes into the destination program, so it needs `-readOnly` off.
 
 ## Tools
+
+The preview profiles share the same MCP endpoint. Reconnect your client after a profile change to refresh its tool list.
+
+| Profile | Tools |
+| --- | --- |
+| `full` | The default compatibility catalog documented below. |
+| `core` | Program discovery, symbol and function lookup, decompilation, disassembly, references, annotation batches, undo, and save. In the GUI it also includes `current_location` and `goto`. |
+| `version-tracking` | The core catalog plus Version Tracking and job status and cancellation. |
+
+The smaller profiles expose ordinary annotation edits through `batch_annotate`, including single-edit batches. For example, a comment uses `operations: [{"tool":"set_comment","args":{"target":"main","comment":"Program entry"}}]` along with the outer `program` and `expected_project` arguments. Headless servers keep `shutdown` during the preview.
 
 Every `target` takes a symbol name (`main`, `ns::Class::method`, or mangled), or an address (`0x140001000`). `program` is a path from `list_programs` and defaults to the active program. Each tool's full description is shown to the client, so this is just the overview.
 
