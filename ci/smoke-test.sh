@@ -1,16 +1,15 @@
 #!/usr/bin/env bash
-# Install smoke test: installs the built extension zip into a throwaway Ghidra settings folder,
-# imports two builds of the fixture, serves them headlessly with BangerMcpServe.java and
-# drives a symbols-first version tracking run over HTTP with curl.
+# Installs the extension into throwaway Ghidra settings and serves a fixture headlessly.
+# With one fixture, checks the MCP connection and program discovery. With two, checks VT.
 #
-# Usage: ci/smoke-test.sh <ghidra-install-dir> <extension-zip> <fixture-v1> <fixture-v2>
+# Usage: ci/smoke-test.sh <ghidra-install-dir> <extension-zip> <fixture-v1> [fixture-v2]
 # SMOKE_DEBUG=dwarf (default) or pdb: which debug info the fixtures carry.
 set -euo pipefail
 
 GHIDRA="$1"
 ZIP="$2"
 V1="$3"
-V2="$4"
+V2="${4:-}"
 PORT="${SMOKE_PORT:-8799}"
 WORK="$(mktemp -d)"
 SERVER_PID=""
@@ -40,12 +39,15 @@ for app in ghidra "${USER:-${USERNAME:-$(id -un)}}-ghidra"; do
 	echo "Installed $(basename "$ZIP") into $ext"
 done
 
-headless "$(win "$WORK/project")" smoke -import "$(win "$V1")" "$(win "$V2")" > "$WORK/import.log" 2>&1 \
+fixtures=("$(win "$V1")")
+if [[ -n "$V2" ]]; then
+	fixtures+=("$(win "$V2")")
+fi
+headless "$(win "$WORK/project")" smoke -import "${fixtures[@]}" > "$WORK/import.log" 2>&1 \
 	|| { tail -50 "$WORK/import.log"; exit 1; }
 grep -q "Import succeeded" "$WORK/import.log"
 
 v1name="$(basename "$V1")"
-v2name="$(basename "$V2")"
 log="$WORK/serve.log"
 headless "$(win "$WORK/project")" smoke -process "$v1name" -noanalysis \
 	-postScript BangerMcpServe.java port="$PORT" seconds="${SMOKE_SECONDS:-300}" > "$log" 2>&1 &
@@ -62,11 +64,15 @@ for _ in $(seq 1 240); do
 done
 grep "BangerMCP listening" "$log" || { cat "$log"; exit 1; }
 
-call() { # tool, json-args
-	curl -fsS -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+rpc() {
+	curl -fsS --connect-timeout 5 --max-time 90 \
+		-H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
 		-H 'MCP-Protocol-Version: 2025-11-25' \
-		-d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":$2}}" \
+		-d "$1" \
 		"http://127.0.0.1:$PORT/mcp"
+}
+call() { # tool, json-args
+	rpc "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":$2}}"
 }
 expect() { # description, haystack, needle
 	if ! grep -q -- "$3" <<<"$2"; then
@@ -77,15 +83,23 @@ expect() { # description, haystack, needle
 	echo "ok: $1"
 }
 
-expect "ping" "$(call ping '{}')" '\\"server\\":\\"banger-ghidra\\"'
-expect "list_programs" "$(call list_programs '{}')" "$v2name"
-debug="${SMOKE_DEBUG:-dwarf}"
-expect "$debug applied" "$(call program_info "{\"program\":\"$v1name\"}")" "${debug}_loaded\\\\\":true"
-expect "custom correlators discovered" "$(call vt_list_correlators '{}')" 'BangerMCP: Exact Mangled Name Match'
-expect "pipeline" "$(call vt_run_pipeline "{\"source\":\"$v1name\",\"destination\":\"$v2name\",\"name\":\"smoke\",\"wait_seconds\":60}")" '\\"state\\":\\"done\\"'
-report="$(call vt_diff_report '{"session":"smoke","wait_seconds":60}')"
-expect "report: new function" "$report" 'fixture::validate_packet'
-expect "report: changed function" "$report" 'fixture::checksum'
+if [[ -z "$V2" ]]; then
+	init='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"banger-smoke","version":"1"}}}'
+	expect "initialize" "$(rpc "$init")" '"name":"banger-ghidra"'
+	rpc '{"jsonrpc":"2.0","method":"notifications/initialized"}' > /dev/null
+	expect "protocol ping" "$(rpc '{"jsonrpc":"2.0","id":2,"method":"ping"}')" '"result":{}'
+	expect "discover tools" "$(rpc '{"jsonrpc":"2.0","id":3,"method":"tools/list"}')" '"name":"list_programs"'
+	expect "discover fixture" "$(call list_programs '{}')" "$v1name"
+	debug="${SMOKE_DEBUG:-dwarf}"
+	expect "$debug applied" "$(call program_info "{\"program\":\"$v1name\"}")" "${debug}_loaded\\\\\":true"
+else
+	v2name="$(basename "$V2")"
+	expect "custom correlators discovered" "$(call vt_list_correlators '{}')" 'BangerMCP: Exact Mangled Name Match'
+	expect "pipeline" "$(call vt_run_pipeline "{\"source\":\"$v1name\",\"destination\":\"$v2name\",\"name\":\"smoke\",\"wait_seconds\":60}")" '\\"state\\":\\"done\\"'
+	report="$(call vt_diff_report '{"session":"smoke","wait_seconds":60}')"
+	expect "report: new function" "$report" 'fixture::validate_packet'
+	expect "report: changed function" "$report" 'fixture::checksum'
+fi
 
 expect "shutdown" "$(call shutdown '{}')" 'stopping'
 for _ in $(seq 1 60); do
