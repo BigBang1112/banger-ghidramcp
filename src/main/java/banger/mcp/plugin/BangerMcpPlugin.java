@@ -136,7 +136,7 @@ public class BangerMcpPlugin extends ProgramPlugin
 		options.registerOption(O_AUTOSTART, Settings.DEFAULTS.autoStart(), help,
 			"Start the server when Ghidra starts. It runs without CodeBrowser or any tool open.");
 		options.registerOption(O_PROFILE, Settings.DEFAULTS.profile(), help,
-			"Choose full, core, or version-tracking. Changing the catalog restarts the server.");
+			"Choose core (default), full, or version-tracking. Changing the catalog restarts the server.");
 		options.registerOption(O_WRITES, Settings.DEFAULTS.allowWrites(), help,
 			"Allow tools that modify programs (rename, comments, types...). Every edit can be undone.");
 		options.registerOption(O_DESTRUCTIVE, Settings.DEFAULTS.allowDestructive(), help,
@@ -169,7 +169,7 @@ public class BangerMcpPlugin extends ProgramPlugin
 			if (opts.getInt(O_PORT, -1) != s.port()) {
 				opts.setInt(O_PORT, s.port());
 			}
-			if (opts.getEnum(O_PROFILE, ToolProfile.FULL) != s.profile()) {
+			if (opts.getEnum(O_PROFILE, Settings.DEFAULTS.profile()) != s.profile()) {
 				opts.setEnum(O_PROFILE, s.profile());
 			}
 			setIfDifferent(opts, O_AUTOSTART, s.autoStart());

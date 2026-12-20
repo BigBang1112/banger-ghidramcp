@@ -33,8 +33,8 @@ class SettingsMergeTest {
 	void eachOptionSetsOnlyItsField() {
 		assertEquals(SHARED.withPort(1234),
 			BangerMcpPlugin.withOption(SHARED, BangerMcpPlugin.O_PORT, 1234));
-		assertEquals(SHARED.withProfile(ToolProfile.CORE),
-			BangerMcpPlugin.withOption(SHARED, BangerMcpPlugin.O_PROFILE, ToolProfile.CORE));
+		assertEquals(SHARED.withProfile(ToolProfile.FULL),
+			BangerMcpPlugin.withOption(SHARED, BangerMcpPlugin.O_PROFILE, ToolProfile.FULL));
 		assertEquals(SHARED.withAutoStart(false),
 			BangerMcpPlugin.withOption(SHARED, BangerMcpPlugin.O_AUTOSTART, false));
 		assertEquals(SHARED.withAllowWrites(false),

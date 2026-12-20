@@ -32,11 +32,11 @@ class ToolProfilesTest {
 			"undo", "save_program");
 
 	@Test
-	void guiCoreIncludesNavigation() {
+	void guiDefaultsToCoreWithNavigation() {
 		try (GhidraContext ctx = new GhidraContext(new GuiGhidraEnv())) {
 			Set<String> gui = new HashSet<>(CORE);
 			gui.addAll(List.of("goto", "current_location"));
-			assertEquals(gui, BangerMcp.tools(ctx, ToolProfile.CORE)
+			assertEquals(gui, BangerMcp.tools(ctx)
 					.list()
 					.stream()
 					.map(ToolDef::name)
@@ -44,11 +44,21 @@ class ToolProfilesTest {
 		}
 	}
 
+	@Test
+	void headlessServerDefaultsToCore() throws Exception {
+		assertHeadlessCatalog(BangerMcp.createServer(new FixedGhidraEnv(null, List.of()), 0,
+			null, null), ToolProfile.CORE);
+	}
+
 	@ParameterizedTest
 	@EnumSource(ToolProfile.class)
 	void bothTransportsPublishTheSelectedHeadlessCatalog(ToolProfile profile) throws Exception {
-		BangerMcp.Server server = BangerMcp.createServer(new FixedGhidraEnv(null, List.of()), 0,
-			null, null, profile);
+		assertHeadlessCatalog(BangerMcp.createServer(new FixedGhidraEnv(null, List.of()), 0,
+			null, null, profile), profile);
+	}
+
+	private static void assertHeadlessCatalog(BangerMcp.Server server, ToolProfile profile)
+			throws Exception {
 		server.start();
 		try {
 			String base = "http://" + McpServerHost.LOOPBACK + ":" + server.host().port();

@@ -115,7 +115,7 @@ class ProjectSwitchIT {
 		env = new SwitchingEnv();
 		env.project = a.getProject();
 		ctx = new GhidraContext(env);
-		registry = BangerMcp.tools(ctx);
+		registry = BangerMcp.tools(ctx, ToolProfile.FULL);
 	}
 
 	@AfterEach

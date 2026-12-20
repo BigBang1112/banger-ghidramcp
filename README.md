@@ -5,7 +5,7 @@ BangerGhidraMCP is an MCP server that allows AI assistants to read and annotate 
 It is designed for binaries that come with symbols and for version tracking between builds, so the names, comments and types you've worked out easily carry over to the next build.
 
 - Simple to install, no Python bridge, no separate process
-- 59 tools: symbols, decompiler, xrefs, types, raw memory, vtables, edits, functions and bookmarks, repairs after a symbol port, version tracking, and Ghidra scripts for everything else
+- Core is the default catalog, with 13 tools in the GUI and 12 in headless mode. Select Version Tracking or Full for specialized workflows.
 - Every edit is one undo step in Ghidra, labelled `MCP: …`, and `undo` only ever reverts MCP's own edits
 - Symbols-first version tracking pipeline, also between 64-bit and 32-bit builds of the same program
 - Listens on `127.0.0.1` only, rejects browser origins, optional bearer token
@@ -53,7 +53,7 @@ Settings are in **Edit → Tool Options → BangerMCP** and are shared by every 
 
 - **Port** (`8790`): the `BANGER_MCP_PORT` environment variable overrides it
 - **Start Automatically** (on): start the server when Ghidra starts
-- **Tool Profile** (`full`): select the catalog advertised to clients. A change restarts the server.
+- **Tool Profile** (`core`): select the catalog advertised to clients. A saved selection takes precedence over the default. A change restarts the server.
 - **Allow Write Operations** (on): renames, comments, signatures, types
 - **Allow Destructive Operations** (off): anything that overwrites existing information, such as `set_data_type` with `force`
 - **Allow Script Execution** (off): `run_script`, which runs Ghidra scripts the assistant writes. A script can do anything Ghidra can, including reading and writing your files, so turn this on only for clients you trust
@@ -66,25 +66,27 @@ analyzeHeadless <projectDir> <projectName> -process <program> -noanalysis \
     -postScript BangerMcpServe.java port=8790
 ```
 
-It serves until Ctrl+C or until a client calls `shutdown`. Optional arguments are `seconds=N`, `writes=false`, `destructive=true`, `scripts=true`, `token=<secret>` and `profile=<name>`.
+It serves Core until Ctrl+C or until a client calls `shutdown`. Optional arguments are `seconds=N`, `writes=false`, `destructive=true`, `scripts=true`, `token=<secret>` and `profile=<name>`.
 
 Add `-readOnly` to leave the project untouched. Without it, edits are kept once you call `save_program`. Version tracking writes into the destination program, so it needs `-readOnly` off.
 
 ## Tools
 
-The preview profiles share the same MCP endpoint. Reconnect your client after a profile change to refresh its tool list.
+The profiles share the same MCP endpoint. Reconnect your client after a profile change to refresh its tool list.
 
 | Profile | Tools |
 | --- | --- |
-| `full` | The default compatibility catalog documented below. |
-| `core` | Program discovery, symbol and function lookup, decompilation, disassembly, references, annotation batches, undo, and save. In the GUI it also includes `current_location` and `goto`. |
+| `core` (default) | Program discovery, symbol and function lookup, decompilation, disassembly, references, annotation batches, undo, and save. In the GUI it also includes `current_location` and `goto`. |
 | `version-tracking` | The core catalog plus Version Tracking and job status and cancellation. |
+| `full` | The 59-tool catalog documented below. |
 
-The smaller profiles expose ordinary annotation edits through `batch_annotate`, including single-edit batches. For example, a comment uses `operations: [{"tool":"set_comment","args":{"target":"main","comment":"Program entry"}}]` along with the outer `program` and `expected_project` arguments. Headless servers keep `shutdown` during the preview.
+Core and Version Tracking expose ordinary edits through `batch_annotate`, including single-edit batches. For example, a comment uses `operations: [{"tool":"set_comment","args":{"target":"main","comment":"Program entry"}}]` along with the outer `program` and `expected_project` arguments. To keep calling standalone edits or other Full tools, select **Full** in the Tool Profile setting or pass `profile=full` to the headless script.
 
 Every `target` takes a symbol name (`main`, `ns::Class::method`, or mangled), or an address (`0x140001000`). `program` is a path from `list_programs` and defaults to the active program. Each tool's full description is shown to the client, so this is just the overview.
 
 When targeting a program explicitly, take its path and the `project_id` from `list_programs`. Pass them as `program` and `expected_project` on program-scoped calls, especially edits. If Ghidra switches projects, call `list_programs` again and check which project and program you intend to use. Restart inventory paging without a cursor after a switch or server restart.
+
+### Full catalog
 
 - **Project:** `ping`, `list_programs`, `program_info`, `open_program`, `symbol_coverage` (how far to trust the names)
 - **Symbols:** `search_symbols`, `get_symbol`, `list_namespaces`

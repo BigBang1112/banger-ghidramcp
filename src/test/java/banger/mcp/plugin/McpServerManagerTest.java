@@ -13,6 +13,7 @@ import java.util.function.Consumer;
 
 import org.junit.jupiter.api.Test;
 
+import banger.mcp.ToolProfile;
 import banger.mcp.ghidra.FixedGhidraEnv;
 import banger.mcp.plugin.ConnectionCheck.Result;
 import banger.mcp.plugin.McpServerManager.ConnectionStatus;
@@ -47,6 +48,8 @@ class McpServerManagerTest {
 			assertNotEquals("http://127.0.0.1:0/mcp", manager.endpoint());
 			ConnectionStatus initial = manager.connectionStatus();
 			assertNull(initial.project());
+			assertEquals(ToolProfile.CORE, initial.profile());
+			assertEquals(12, initial.toolCount());
 			assertEquals(Result.CONNECTED,
 				manager.testConnection(initial.revision()).get(10, TimeUnit.SECONDS));
 

@@ -3,7 +3,7 @@
 // Usage:
 //   analyzeHeadless <projectDir> <projectName> -process <program> -noanalysis \
 //       -postScript BangerMcpServe.java [port=8790] [seconds=0] [writes=true] \
-//       [destructive=false] [scripts=false] [token=<secret>] [profile=full]
+//       [destructive=false] [scripts=false] [token=<secret>] [profile=core]
 //
 //   port         TCP port on 127.0.0.1 (default 8790, or the BANGER_MCP_PORT environment variable)
 //   seconds      stop after this many seconds; 0 (default) serves until cancelled
@@ -12,7 +12,7 @@
 //   destructive  allow operations that remove or overwrite information (default false)
 //   scripts      allow run_script, which runs Ghidra scripts sent by the client (default false)
 //   token        require "Authorization: Bearer <token>" from clients
-//   profile      tool catalog: full (default), core, or version-tracking
+//   profile      tool catalog: core (default), full, or version-tracking
 //
 // Windows .bat launchers split arguments at '=', so "port 8790" works as well as "port=8790".
 // With -process, the script runs once per program; name a single program to serve once.
@@ -49,7 +49,7 @@ public class BangerMcpServe extends GhidraScript {
 		boolean destructive = false;
 		boolean scripts = false;
 		String token = null;
-		ToolProfile profile = ToolProfile.FULL;
+		ToolProfile profile = ToolProfile.DEFAULT;
 
 		String[] args = getScriptArgs();
 		for (int i = 0; i < args.length; i++) {

@@ -66,8 +66,9 @@ public final class BangerMcp {
 		"batch_annotate", "undo", "save_program");
 	private static final Set<String> GUI_TOOLS = Set.of("current_location", "goto");
 	private static final String CORE_INSTRUCTIONS = """
-		This connector runs inside Ghidra and works with binaries in the open project. Use it \
-		to inspect functions, decompile, disassemble, follow cross-references, and annotate programs.
+		Use this connector to reverse engineer binaries in the open Ghidra project. It runs \
+		inside Ghidra, so no file path or upload is needed. Inspect functions, decompile, \
+		disassemble, follow cross-references, and annotate programs.
 		Start with list_programs to get a program path and its project_id. Use them as 'program' \
 		and 'expected_project' on follow-up calls. Targets accept an address or symbol name. \
 		For paged results, pass next_cursor unchanged as 'cursor'. Use batch_annotate for edits, \
@@ -120,7 +121,7 @@ public final class BangerMcp {
 	}
 
 	public static ToolRegistry tools(GhidraContext ctx) {
-		return tools(ctx, ToolProfile.FULL);
+		return tools(ctx, ToolProfile.DEFAULT);
 	}
 
 	/** Assembles the catalog for the selected profile and environment. */
@@ -166,7 +167,7 @@ public final class BangerMcp {
 	 */
 	public static Server createServer(GhidraEnv env, int port, ToolPolicy policy,
 			String bearerToken) {
-		return createServer(env, port, policy, bearerToken, ToolProfile.FULL);
+		return createServer(env, port, policy, bearerToken, ToolProfile.DEFAULT);
 	}
 
 	/** Creates the connector with a fixed tool catalog for the lifetime of the listener. */
@@ -182,7 +183,7 @@ public final class BangerMcp {
 		McpServerHost host = new McpServerHost(tools(ctx, profile),
 			new ServerInfo(ServerInfo.NAME, ServerInfo.extensionVersion(), instructions,
 				ServerInfo.TITLE, profile == ToolProfile.CORE
-						? "Inspect and annotate binaries in the open Ghidra project."
+						? "Decompile, disassemble and reverse engineer binaries in the open Ghidra project."
 						: ServerInfo.DESCRIPTION),
 			port)
 					.bearerToken(bearerToken);

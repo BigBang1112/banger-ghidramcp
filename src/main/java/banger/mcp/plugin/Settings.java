@@ -26,7 +26,8 @@ public record Settings(int port, boolean autoStart, boolean allowWrites, boolean
 	static final String P_PROFILE = "BangerMCP.profile";
 
 	public static final Settings DEFAULTS =
-		new Settings(BangerMcp.DEFAULT_PORT, true, true, false, false, false, "", ToolProfile.FULL);
+		new Settings(BangerMcp.DEFAULT_PORT, true, true, false, false, false, "",
+			ToolProfile.DEFAULT);
 
 	public static Settings load() {
 		return new Settings(
@@ -125,7 +126,7 @@ public record Settings(int port, boolean autoStart, boolean allowWrites, boolean
 			return ToolProfile.parse(Preferences.getProperty(P_PROFILE, DEFAULTS.profile().id()));
 		}
 		catch (IllegalArgumentException e) {
-			// An older installation can safely fall back to the full catalog.
+			// An unknown saved profile falls back to the default catalog.
 			return DEFAULTS.profile();
 		}
 	}

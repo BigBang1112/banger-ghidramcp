@@ -4,7 +4,8 @@
 #
 # Usage: ci/smoke-test.sh <ghidra-install-dir> <extension-zip> <fixture-v1> [fixture-v2]
 # SMOKE_DEBUG=dwarf (default) or pdb: which debug info the fixtures carry.
-# SMOKE_PROFILE=full (default), core, or version-tracking: which tool catalog to serve.
+# SMOKE_PROFILE overrides the catalog. Without it, one fixture tests the server default (core)
+# and two fixtures select version-tracking.
 set -euo pipefail
 
 GHIDRA="$1"
@@ -12,7 +13,11 @@ ZIP="$2"
 V1="$3"
 V2="${4:-}"
 PORT="${SMOKE_PORT:-8799}"
-PROFILE="${SMOKE_PROFILE:-full}"
+profile_arg="${SMOKE_PROFILE:-}"
+if [[ -z "$profile_arg" && -n "$V2" ]]; then
+	profile_arg=version-tracking
+fi
+PROFILE="${profile_arg:-core}"
 WORK="$(mktemp -d)"
 SERVER_PID=""
 trap '[ -n "$SERVER_PID" ] && kill "$SERVER_PID" 2>/dev/null; rm -rf "$WORK" 2>/dev/null || true' EXIT
@@ -51,9 +56,12 @@ grep -q "Import succeeded" "$WORK/import.log"
 
 v1name="$(basename "$V1")"
 log="$WORK/serve.log"
+serve_args=(port="$PORT" seconds="${SMOKE_SECONDS:-300}")
+if [[ -n "$profile_arg" ]]; then
+	serve_args+=(profile="$profile_arg")
+fi
 headless "$(win "$WORK/project")" smoke -process "$v1name" -noanalysis \
-	-postScript BangerMcpServe.java port="$PORT" seconds="${SMOKE_SECONDS:-300}" \
-	profile="$PROFILE" > "$log" 2>&1 &
+	-postScript BangerMcpServe.java "${serve_args[@]}" > "$log" 2>&1 &
 SERVER_PID=$!
 
 for _ in $(seq 1 240); do

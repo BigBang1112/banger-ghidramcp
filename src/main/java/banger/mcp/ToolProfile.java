@@ -6,6 +6,9 @@ import java.util.Locale;
 public enum ToolProfile {
 	FULL, CORE, VERSION_TRACKING;
 
+	/** The catalog used when no profile has been selected. */
+	public static final ToolProfile DEFAULT = CORE;
+
 	/** The spelling used in preferences, headless arguments and connection status. */
 	public String id() {
 		return name().toLowerCase(Locale.ROOT).replace('_', '-');
