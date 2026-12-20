@@ -23,8 +23,10 @@ import java.util.List;
 
 import banger.mcp.BangerMcp;
 import banger.mcp.ghidra.FixedGhidraEnv;
+import banger.mcp.server.ServerInfo;
 import banger.mcp.server.ToolPolicy;
 import ghidra.app.script.GhidraScript;
+import ghidra.framework.model.Project;
 import ghidra.program.model.listing.Program;
 
 public class BangerMcpServe extends GhidraScript {
@@ -97,14 +99,16 @@ public class BangerMcpServe extends GhidraScript {
 		if (currentProgram != null) {
 			programs.add(currentProgram);
 		}
-		FixedGhidraEnv env = new FixedGhidraEnv(state.getProject(), programs, true);
+		Project project = state.getProject();
+		FixedGhidraEnv env = new FixedGhidraEnv(project, programs, true);
 		BangerMcp.Server server = BangerMcp.createServer(env, port, policy, token);
 		server.start();
 		println("BangerMCP listening on " + server.host().endpoint() + " (" +
-			server.registry().list().size() + " tools, writes " + (w ? "on" : "off") +
+			ServerInfo.extensionVersion() + ", " + server.registry().list().size() +
+			" tools, writes " + (w ? "on" : "off") +
 			", destructive " + (d ? "on" : "off") + ", scripts " + (sc ? "on" : "off") +
-			(token != null ? ", token required" : "") +
-			")");
+			(token != null && !token.isBlank() ? ", bearer token required" : ", no bearer token") +
+			") | " + (project == null ? "No project open" : "Project " + project.getName()));
 
 		long deadline = seconds > 0 ? System.currentTimeMillis() + seconds * 1000 : Long.MAX_VALUE;
 		try {

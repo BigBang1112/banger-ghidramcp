@@ -1,11 +1,13 @@
 package banger.mcp.plugin;
 
+import java.net.URI;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
@@ -40,8 +42,8 @@ public final class McpServerManager implements ToolPolicy {
 		STARTING, LISTENING, STOPPING, STOPPED, FAILED
 	}
 
-	record ConnectionStatus(State state, String endpoint, boolean tokenRequired, int toolCount,
-			long callCount, String error) {}
+	record ConnectionStatus(State state, String endpoint, String project, boolean tokenRequired,
+			int toolCount, long callCount, String error, long revision) {}
 
 	/** The client that stands for Ghidra itself; never detached. */
 	private static final Object APPLICATION = new Object() {
@@ -233,8 +235,21 @@ public final class McpServerManager implements ToolPolicy {
 	synchronized ConnectionStatus connectionStatus() {
 		int toolCount = isRunning() ? server.registry().list().size() : 0;
 		long callCount = callsBeforeRestart + (server == null ? 0 : server.registry().callCount());
-		return new ConnectionStatus(state, endpoint(), settings.effectiveToken() != null,
-			toolCount, callCount, lastError);
+		Project project = env.project();
+		String projectName = project == null || project.isClosed() ? null : project.getName();
+		return new ConnectionStatus(state, endpoint(), projectName,
+			settings.effectiveToken() != null,
+			toolCount, callCount, lastError, lifecycleRequest);
+	}
+
+	synchronized CompletableFuture<ConnectionCheck.Result> testConnection(long revision) {
+		if (!isRunning() || lifecycleRequest != revision) {
+			return CompletableFuture.completedFuture(ConnectionCheck.Result.SERVER_CHANGED);
+		}
+		// Capture the bound URL and credentials together before a settings change can restart it.
+		URI uri = server.host().endpoint();
+		String token = settings.effectiveToken();
+		return CompletableFuture.supplyAsync(() -> ConnectionCheck.check(uri, token));
 	}
 
 	public synchronized String status() {

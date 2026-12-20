@@ -32,6 +32,21 @@ claude mcp add --transport http banger-ghidra http://127.0.0.1:8790/mcp
 
 For other clients, **Tools → BangerMCP → Copy MCP Client JSON** copies a ready-made `mcpServers` entry, including the token if you require one.
 
+### Checking the connection
+
+Open **Tools → BangerMCP → Status** and choose **Test connection**. The status shows the endpoint and the current project. A connection can pass while Ghidra has no project open. Use **Copy endpoint** to use the same URL in another client.
+
+From a shell, send an MCP initialization request to the URL shown in the status window or headless startup output:
+
+```sh
+curl -sS -i --max-time 5 http://127.0.0.1:8790/mcp \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  --data '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"connection-check","version":"1"}}}'
+```
+
+Look for HTTP `200` and `result.serverInfo.name` equal to `banger-ghidra`. If the server requires authentication, add `-H "Authorization: Bearer $BANGER_MCP_TOKEN"` with the token set in your shell. HTTP `401` means the credentials are missing or rejected.
+
 ### Settings
 
 Settings are in **Edit → Tool Options → BangerMCP** and are shared by every Ghidra window:
