@@ -57,7 +57,8 @@ public final class GhidraContext implements AutoCloseable {
 
 	/** The program named by the standard {@code program} argument. */
 	public Program program(ToolArgs args) {
-		return programs.resolve(args.string("program", null));
+		return programs.resolve(args.string("program", null),
+			args.string("expected_project", null));
 	}
 
 	/**

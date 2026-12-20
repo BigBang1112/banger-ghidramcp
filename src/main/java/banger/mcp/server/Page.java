@@ -36,14 +36,31 @@ public final class Page {
 		return of(key, items.size(), items::get, args, extras, defaultLimit);
 	}
 
+	/** Pages an inventory whose cursors are valid only within the given project scope. */
+	public static Map<String, Object> ofProject(String key, List<?> items, ToolArgs args,
+			Map<String, Object> extras, String projectId) {
+		return of(key, items.size(), items::get, args, extras, DEFAULT_LIMIT, projectId + ":");
+	}
+
 	/**
 	 * Like {@link #of(String, List, ToolArgs, Map, int)}, but only the items on the page are
 	 * produced, by {@code item}: for long lists whose entries are expensive to render.
 	 */
 	public static Map<String, Object> of(String key, int total, IntFunction<?> item,
 			ToolArgs args, Map<String, Object> extras, int defaultLimit) {
+		return of(key, total, item, args, extras, defaultLimit, "");
+	}
+
+	private static Map<String, Object> of(String key, int total, IntFunction<?> item,
+			ToolArgs args, Map<String, Object> extras, int defaultLimit, String cursorPrefix) {
 		int limit = Math.clamp(args.integer("limit", defaultLimit), 1, MAX_LIMIT);
-		int offset = decode(args.string("cursor", null));
+		String cursor = args.string("cursor", "");
+		if (!cursor.isBlank() && !cursor.startsWith(cursorPrefix)) {
+			throw new ToolException(
+				"This program inventory cursor is from a different project or " +
+					"server run. Call list_programs again without a cursor.");
+		}
+		int offset = cursor.isBlank() ? 0 : decode(cursor.substring(cursorPrefix.length()));
 		if (offset > total) {
 			throw new ToolException(
 				"Cursor is past the end of the list; start again without a cursor.");
@@ -65,7 +82,7 @@ public final class Page {
 		Map<String, Object> out = new LinkedHashMap<>(extras);
 		out.put("total", total);
 		out.put(key, page);
-		out.put("next_cursor", end < total ? Integer.toString(end) : null);
+		out.put("next_cursor", end < total ? cursorPrefix + end : null);
 		return out;
 	}
 

@@ -43,6 +43,18 @@ import ghidra.util.task.TaskMonitor;
  */
 public final class ListingTools {
 
+	static final ProgramEdit CREATE_FUNCTION =
+		new ProgramEdit("create_function", ToolDef.Hints.WRITE,
+			(ctx, program, args) -> createFunction(program, args));
+	static final ProgramEdit DELETE_FUNCTION =
+		new ProgramEdit("delete_function", ToolDef.Hints.DESTRUCTIVE,
+			(ctx, program, args) -> deleteFunction(program, args));
+	static final ProgramEdit SET_BOOKMARK = new ProgramEdit("set_bookmark", ToolDef.Hints.WRITE,
+		(ctx, program, args) -> setBookmark(program, args));
+	static final ProgramEdit DELETE_BOOKMARK =
+		new ProgramEdit("delete_bookmark", ToolDef.Hints.WRITE,
+			(ctx, program, args) -> deleteBookmark(program, args));
+
 	/** The bookmark types set_bookmark may create; analyzers own the others. */
 	private static final Map<String, String> USER_TYPES = Map.of("note", BookmarkType.NOTE,
 		"info", BookmarkType.INFO, "warning", BookmarkType.WARNING, "error", BookmarkType.ERROR);
@@ -51,7 +63,7 @@ public final class ListingTools {
 	}
 
 	public static void register(ToolRegistry registry, GhidraContext ctx) {
-		registry.register(new ToolDef("create_function", "Create function",
+		registry.register(CREATE_FUNCTION.tool(ctx, "Create function",
 			"Creates a function at an address, e.g. a function start that analysis missed. " +
 				"Undefined bytes there are disassembled first. The body follows the code flow, " +
 				"and if the address lies inside an existing function, the new function's code " +
@@ -65,10 +77,9 @@ public final class ListingTools {
 					.string("name",
 						"Name for the function, optionally qualified ('ns::Class::name'). " +
 							"Default: an existing label there, else FUN_<address>.")
-					.build(),
-			ToolDef.Hints.WRITE, args -> createFunction(ctx.program(args), args)));
+					.build()));
 
-		registry.register(new ToolDef("delete_function", "Delete function",
+		registry.register(DELETE_FUNCTION.tool(ctx, "Delete function",
 			"Deletes a function: its signature, parameters, locals and stack frame are lost, " +
 				"while the instructions, comments and references stay, and a non-default name " +
 				"is kept as a label. Use it for a function analysis created by mistake. The " +
@@ -77,8 +88,7 @@ public final class ListingTools {
 			Schema.object()
 					.program()
 					.target("The function: its name or entry point")
-					.build(),
-			ToolDef.Hints.DESTRUCTIVE, args -> deleteFunction(ctx.program(args), args)));
+					.build()));
 
 		registry.register(new ToolDef("list_bookmarks", "List bookmarks",
 			"Lists bookmarks (Ghidra's notes on addresses: the user's own, and analysis " +
@@ -98,7 +108,7 @@ public final class ListingTools {
 					.build(),
 			ToolDef.Hints.READ_ONLY, args -> listBookmarks(ctx.program(args), args)));
 
-		registry.register(new ToolDef("set_bookmark", "Set bookmark",
+		registry.register(SET_BOOKMARK.tool(ctx, "Set bookmark",
 			"Bookmarks an address, so the user finds it in Ghidra's Bookmarks window, e.g. to " +
 				"flag something to review. A bookmark of the same type and category at the " +
 				"address gets the new comment instead of a second bookmark.",
@@ -110,10 +120,9 @@ public final class ListingTools {
 						"error")
 					.string("category", "Optional category, e.g. 'MCP review'. Default none.")
 					.required("comment")
-					.build(),
-			ToolDef.Hints.WRITE, args -> setBookmark(ctx.program(args), args)));
+					.build()));
 
-		registry.register(new ToolDef("delete_bookmark", "Delete bookmark",
+		registry.register(DELETE_BOOKMARK.tool(ctx, "Delete bookmark",
 			"Deletes the bookmarks at an address, or only those of the given type and/or " +
 				"category. Fails, listing what is there, if none match.",
 			Schema.object()
@@ -121,8 +130,7 @@ public final class ListingTools {
 					.target("Address or symbol whose bookmarks to delete")
 					.string("type", "Only bookmarks of this type, e.g. 'Note'.")
 					.string("category", "Only bookmarks in this category.")
-					.build(),
-			ToolDef.Hints.WRITE, args -> deleteBookmark(ctx.program(args), args)));
+					.build()));
 	}
 
 	// -------------------------------------------------------------------------------------------

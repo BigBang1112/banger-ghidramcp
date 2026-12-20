@@ -73,6 +73,8 @@ Add `-readOnly` to leave the project untouched. Without it, edits are kept once 
 
 Every `target` takes a symbol name (`main`, `ns::Class::method`, or mangled), or an address (`0x140001000`). `program` is a path from `list_programs` and defaults to the active program. Each tool's full description is shown to the client, so this is just the overview.
 
+When targeting a program explicitly, take its path and the `project_id` from `list_programs`. Pass them as `program` and `expected_project` on program-scoped calls, especially edits. If Ghidra switches projects, call `list_programs` again and check which project and program you intend to use. Restart inventory paging without a cursor after a switch or server restart.
+
 - **Project:** `ping`, `list_programs`, `program_info`, `open_program`, `symbol_coverage` (how far to trust the names)
 - **Symbols:** `search_symbols`, `get_symbol`, `list_namespaces`
 - **Functions:** `list_functions`, `get_function`, `decompile`, `disassemble`, `xrefs`, `call_graph`, `source_lines`
