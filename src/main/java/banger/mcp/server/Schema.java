@@ -62,7 +62,10 @@ public final class Schema {
 	public Schema program() {
 		return string("program",
 			"Project path or name of the program (see list_programs). Defaults to the program " +
-				"active in Ghidra, or the only open one.");
+				"active in Ghidra, or the only open one.")
+						.string("expected_project",
+							"Optional project_id from list_programs. Refuses the " +
+								"request if Ghidra switched projects. Pass the program path explicitly for edits.");
 	}
 
 	private static final String TARGET_FORMS = ": a symbol name (plain like 'main', qualified " +

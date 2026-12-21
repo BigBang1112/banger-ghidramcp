@@ -2,7 +2,9 @@ package banger.mcp.it;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -20,17 +22,24 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+
 import banger.mcp.BangerMcp;
+import banger.mcp.ToolProfile;
+import banger.mcp.ghidra.Fmt;
 import banger.mcp.ghidra.GhidraContext;
 import banger.mcp.ghidra.GhidraEnv;
 import banger.mcp.ghidra.ProgramResolver;
 import banger.mcp.server.ToolException;
+import banger.mcp.server.ToolPolicy;
 import banger.mcp.server.ToolRegistry;
 import banger.mcp.server.ToolResult;
 import banger.mcp.vt.VtSessions;
 import ghidra.base.project.GhidraProject;
 import ghidra.feature.vt.api.db.VTSessionDB;
 import ghidra.framework.model.Project;
+import ghidra.program.model.listing.CommentType;
 import ghidra.program.model.listing.Program;
 
 /**
@@ -42,6 +51,7 @@ class ProjectSwitchIT {
 	/** A GUI-like environment whose active project can change underneath the server. */
 	private static final class SwitchingEnv implements GhidraEnv {
 		volatile Project project;
+		Project switchOnOpenPrograms;
 
 		@Override
 		public Project project() {
@@ -50,6 +60,10 @@ class ProjectSwitchIT {
 
 		@Override
 		public List<Program> openPrograms() {
+			if (switchOnOpenPrograms != null) {
+				project = switchOnOpenPrograms;
+				switchOnOpenPrograms = null;
+			}
 			return List.of(); // nothing open in tools: everything goes through the resolver
 		}
 	}
@@ -101,7 +115,7 @@ class ProjectSwitchIT {
 		env = new SwitchingEnv();
 		env.project = a.getProject();
 		ctx = new GhidraContext(env);
-		registry = BangerMcp.tools(ctx);
+		registry = BangerMcp.tools(ctx, ToolProfile.FULL);
 	}
 
 	@AfterEach
@@ -129,6 +143,102 @@ class ProjectSwitchIT {
 		assertTrue(inA.isClosed(), "the previous project's program is released");
 		assertEquals(List.of(inB), ctx.programs().openPrograms());
 		assertSame(inB, ctx.programs().resolve(null), "the default is the new project's program");
+	}
+
+	@Test
+	void programInventoryCursorBelongsToTheDiscoveredProject() {
+		ToolResult first = call("list_programs", Map.of("limit", 1));
+		assertFalse(first.isError(), first.text());
+		JsonObject page = JsonParser.parseString(first.text()).getAsJsonObject();
+		String oldId = page.get("project_id").getAsString();
+		String cursor = page.get("next_cursor").getAsString();
+		assertTrue(page.get("active_program").isJsonNull());
+		ToolResult next = call("list_programs", Map.of("limit", 1, "cursor", cursor));
+		assertFalse(next.isError(), next.text());
+		assertEquals(oldId, JsonParser.parseString(next.text())
+				.getAsJsonObject()
+				.get("project_id")
+				.getAsString());
+
+		env.project = b.getProject();
+		ToolResult stale = call("list_programs", Map.of("cursor", cursor));
+		assertTrue(stale.isError() && stale.text().contains("inventory cursor"), stale.text());
+		assertNotEquals(oldId, ctx.programs().projectScope().id());
+
+		env.project = a.getProject();
+		stale = call("list_programs", Map.of("cursor", cursor));
+		assertTrue(stale.isError() && stale.text().contains("inventory cursor"), stale.text());
+	}
+
+	@Test
+	void guardedEditRefusesAProjectSwitchBeforeAndDuringLookup() {
+		Program source = ctx.programs().resolve("/same.exe");
+		String target = Fmt.addr(source.getMinAddress());
+		String sourceId = ctx.programs().projectScope().id();
+		Map<String, Object> args = Map.of("program", "/same.exe", "target", target,
+			"comment", "project B only", "type", "eol", "expected_project", sourceId);
+
+		env.switchOnOpenPrograms = b.getProject();
+		ToolResult switched = call("set_comment", args);
+		assertTrue(switched.isError() && switched.text().contains("project changed"),
+			switched.text());
+		ToolResult stale = call("set_comment", args);
+		assertTrue(stale.isError() && stale.text().contains("project changed"), stale.text());
+
+		Program destination = ctx.programs().resolve("/same.exe");
+		assertNull(
+			destination.getListing().getComment(CommentType.EOL, destination.getMinAddress()));
+		ToolResult edited = call("set_comment", Map.of("program", "/same.exe", "target", target,
+			"comment", "project B only", "type", "eol", "expected_project",
+			ctx.programs().projectScope().id()));
+		assertFalse(edited.isError(), edited.text());
+		assertEquals("project B only",
+			destination.getListing().getComment(CommentType.EOL, destination.getMinAddress()));
+	}
+
+	@Test
+	void batchKeepsTheOriginalProgramWhenAProjectSwitchesDuringAnEdit() {
+		registry = BangerMcp.tools(ctx, ToolProfile.CORE);
+		Program source = ctx.programs().resolve("/same.exe");
+		String target = Fmt.addr(source.getMinAddress());
+		String projectId = ctx.programs().projectScope().id();
+		registry.policy(new ToolPolicy() {
+			private int checks;
+
+			@Override
+			public boolean allowWrites() {
+				if (++checks == 2) {
+					env.project = b.getProject();
+				}
+				return true;
+			}
+
+			@Override
+			public boolean allowDestructive() {
+				return false;
+			}
+		});
+
+		ToolResult edited = call("batch_annotate",
+			Map.of("program", "/same.exe", "expected_project", projectId,
+				"operations", List.of(Map.of("tool", "set_comment", "args",
+					Map.of("target", target, "comment", "project A only", "type", "eol")))));
+		assertFalse(edited.isError(), edited.text());
+		assertSame(b.getProject(), env.project());
+		assertEquals("project A only",
+			source.getListing().getComment(CommentType.EOL, source.getMinAddress()));
+		Program destination = ctx.programs().resolve("/same.exe");
+		assertNull(
+			destination.getListing().getComment(CommentType.EOL, destination.getMinAddress()));
+	}
+
+	@Test
+	void coreBatchRejectsAnAdvancedListingEdit() {
+		registry = BangerMcp.tools(ctx, ToolProfile.CORE);
+		ToolResult result = call("batch_annotate", Map.of("program", "/same.exe", "operations",
+			List.of(Map.of("tool", "set_bookmark", "args", Map.of()))));
+		assertTrue(result.isError() && result.text().contains("cannot be used in batch_annotate"),
+			result.text());
 	}
 
 	@Test

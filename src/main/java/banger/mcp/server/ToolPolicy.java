@@ -51,18 +51,23 @@ public interface ToolPolicy {
 	};
 
 	default void check(ToolDef tool) {
+		check(tool.name(), tool.hints());
+	}
+
+	/** Applies the same policy to an operation nested within a tool call. */
+	default void check(String toolName, ToolDef.Hints hints) {
 		// Checked first: a client that turns writes on would otherwise only then learn that
 		// scripts are off too.
-		if (tool.hints().runsScripts()) {
-			requireScripts("'" + tool.name() + "'");
+		if (hints.runsScripts()) {
+			requireScripts("'" + toolName + "'");
 		}
-		if (tool.hints().editsPrograms() && !allowWrites()) {
-			throw new ToolException("'" + tool.name() + "' modifies the program, and write " +
+		if (hints.editsPrograms() && !allowWrites()) {
+			throw new ToolException("'" + toolName + "' modifies the program, and write " +
 				"operations are disabled in BangerMCP settings (Edit > Tool Options > BangerMCP).");
 		}
 		// Scripts can do anything, so their own switch already covers destructive edits.
-		if (tool.hints().destructive() && !tool.hints().runsScripts()) {
-			requireDestructive("'" + tool.name() + "'");
+		if (hints.destructive() && !hints.runsScripts()) {
+			requireDestructive("'" + toolName + "'");
 		}
 	}
 

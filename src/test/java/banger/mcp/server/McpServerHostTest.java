@@ -2,6 +2,7 @@ package banger.mcp.server;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.BufferedReader;
@@ -60,6 +61,7 @@ class McpServerHostTest {
 				.build();
 		try (var client = io.modelcontextprotocol.client.McpClient.sync(transport).build()) {
 			client.initialize();
+			assertNotNull(client.ping());
 			List<String> names =
 				client.listTools().tools().stream().map(McpSchema.Tool::name).toList();
 			assertEquals(List.of("echo", "fail"), names);
@@ -99,6 +101,7 @@ class McpServerHostTest {
 	void modernClientListsAndCallsTools() {
 		var transport = HttpClientMcpTransport.builder(base() + McpServerHost.ENDPOINT).build();
 		var client = io.modelcontextprotocol.modern.client.McpClient.sync(transport).build();
+		assertEquals("test server", client.discover().instructions());
 		List<String> names = client.listTools()
 				.list()
 				.tools()

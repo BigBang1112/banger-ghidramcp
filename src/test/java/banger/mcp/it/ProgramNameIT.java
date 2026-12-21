@@ -120,8 +120,10 @@ class ProgramNameIT {
 		ctx.programs().resolve("/v2/game.exe");
 		long before = v1.getModificationNumber();
 
-		ToolResult r = registry.invoke(registry.find("set_comment"),
-			Map.of("program", "game.exe", "target", v1.getImageBase().toString(), "comment", "x"));
+		ToolResult r = registry.invoke(registry.find("batch_annotate"),
+			Map.of("program", "game.exe", "operations",
+				List.of(Map.of("tool", "set_comment", "args",
+					Map.of("target", v1.getImageBase().toString(), "comment", "x")))));
 		assertTrue(r.isError() && r.text().contains("matches several programs"), r.text());
 		assertEquals(before, v1.getModificationNumber());
 	}

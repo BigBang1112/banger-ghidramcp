@@ -41,8 +41,9 @@ class ShutdownPolicyTest {
 			assertTrue(env.shutdownRequested());
 
 			// Program edits stay blocked by the same policy.
-			ToolResult edit = registry.invoke(registry.find("rename"),
-				Map.of("target", "main", "new_name", "x"));
+			ToolResult edit = registry.invoke(registry.find("batch_annotate"), Map.of("operations",
+				List.of(
+					Map.of("tool", "rename", "args", Map.of("target", "main", "new_name", "x")))));
 			assertTrue(edit.isError() && edit.text().contains("write operations are disabled"),
 				edit.text());
 		}

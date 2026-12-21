@@ -12,6 +12,7 @@ import java.util.Set;
 import banger.mcp.ghidra.Fmt;
 import banger.mcp.ghidra.GhidraContext;
 import banger.mcp.ghidra.Jobs;
+import banger.mcp.ghidra.ProgramResolver.ProjectScope;
 import banger.mcp.server.Page;
 import banger.mcp.server.Schema;
 import banger.mcp.server.ServerInfo;
@@ -63,7 +64,8 @@ public final class CoreTools {
 				"decompilation or reverse engineering task: they are already loaded, so no file " +
 				"path is needed. Each entry has the project path (use it as the 'program' " +
 				"argument of other tools), whether it is open, and its language and compiler. " +
-				"Paged.",
+				"Use project_id as expected_project on follow-up calls. active_program is the " +
+				"current GUI program's path, or null. Paged.",
 			Match.args(Schema.object(), "the project path")
 					.bool("open_only", "Only list programs that are open. Default false.")
 					.paging(100)
@@ -100,12 +102,14 @@ public final class CoreTools {
 	}
 
 	private static ToolResult ping(GhidraContext ctx) {
-		Project project = ctx.env().project();
+		ProjectScope scope = ctx.programs().projectScope();
+		Project project = scope.project();
 		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("server", ServerInfo.NAME);
 		out.put("extension_version", ServerInfo.extensionVersion());
 		out.put("ghidra_version", Application.getApplicationVersion());
 		out.put("project", project == null ? null : project.getName());
+		out.put("project_id", scope.id());
 		// So a client that hears nothing for a while can see the server is busy, not hung.
 		List<Map<String, Object>> running = new ArrayList<>();
 		for (Jobs.Job j : ctx.jobs().list()) {
@@ -123,7 +127,8 @@ public final class CoreTools {
 	}
 
 	private static ToolResult listPrograms(GhidraContext ctx, ToolArgs args) {
-		Project project = ctx.env().project();
+		ProjectScope scope = ctx.programs().projectScope();
+		Project project = scope.project();
 		if (project == null) {
 			throw new ToolException("No Ghidra project is open. Open a project in Ghidra first.");
 		}
@@ -131,7 +136,8 @@ public final class CoreTools {
 		boolean openOnly = args.bool("open_only", false);
 
 		Set<String> openPaths = new HashSet<>();
-		for (Program p : ctx.programs().openPrograms()) {
+		List<Program> open = ctx.programs().openPrograms(scope.id());
+		for (Program p : open) {
 			openPaths.add(p.getDomainFile().getPathname());
 		}
 
@@ -156,8 +162,14 @@ public final class CoreTools {
 			row.put("format", meta.get("Executable Format"));
 			rows.add(row);
 		}
-		return ToolResult
-				.json(Page.of("programs", rows, args, Map.of("project", project.getName())));
+		Program active = ctx.env().activeProgram();
+		Map<String, Object> context = new LinkedHashMap<>();
+		context.put("project", project.getName());
+		context.put("project_id", scope.id());
+		context.put("active_program", active != null && !active.isClosed() && open.contains(active)
+				? active.getDomainFile().getPathname()
+				: null);
+		return ToolResult.json(Page.ofProject("programs", rows, args, context, scope.id()));
 	}
 
 	private static void collectPrograms(DomainFolder folder, List<DomainFile> out) {

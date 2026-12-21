@@ -18,6 +18,11 @@ public interface GhidraEnv {
 	/** Programs currently open in any tool, without duplicates. */
 	List<Program> openPrograms();
 
+	/** Whether GUI navigation can become available when a program is open in CodeBrowser. */
+	default boolean hasUserInterface() {
+		return false;
+	}
+
 	/** The program the user is looking at, or null if unknown. */
 	default Program activeProgram() {
 		return null;

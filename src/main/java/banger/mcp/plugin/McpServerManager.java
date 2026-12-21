@@ -1,14 +1,20 @@
 package banger.mcp.plugin;
 
+import java.net.URI;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 import java.util.function.UnaryOperator;
 
 import banger.mcp.BangerMcp;
+import banger.mcp.ToolProfile;
 import banger.mcp.ghidra.GhidraEnv;
 import banger.mcp.ghidra.GuiGhidraEnv;
 import banger.mcp.server.McpServerHost;
@@ -30,7 +36,15 @@ import ghidra.util.exception.AssertException;
  */
 public final class McpServerManager implements ToolPolicy {
 
-	private static final McpServerManager INSTANCE = new McpServerManager();
+	private static final McpServerManager INSTANCE =
+		new McpServerManager(new GuiGhidraEnv(), Settings.load().withTokenIfNeeded());
+
+	enum State {
+		STARTING, LISTENING, STOPPING, STOPPED, FAILED
+	}
+
+	record ConnectionStatus(State state, String endpoint, String project, boolean tokenRequired,
+			ToolProfile profile, int toolCount, long callCount, String error, long revision) {}
 
 	/** The client that stands for Ghidra itself; never detached. */
 	private static final Object APPLICATION = new Object() {
@@ -56,14 +70,22 @@ public final class McpServerManager implements ToolPolicy {
 	private final Set<Object> clients = new LinkedHashSet<>();
 	private final List<Consumer<String>> statusListeners = new ArrayList<>();
 	private final List<Runnable> settingsListeners = new ArrayList<>();
-	private final GhidraEnv env = new GuiGhidraEnv();
-	private volatile Settings settings = Settings.load().withTokenIfNeeded();
+	private final GhidraEnv env;
+	private final ExecutorService lifecycle = Executors.newSingleThreadExecutor(task -> {
+		Thread thread = new Thread(task, "BangerMCP-lifecycle");
+		thread.setDaemon(true);
+		return thread;
+	});
+	private volatile Settings settings;
 	private BangerMcp.Server server;
-	private String status = "BangerMCP: stopped";
+	private State state = State.STOPPED;
 	private String lastError;
 	private long callsBeforeRestart;
+	private long lifecycleRequest;
 
-	private McpServerManager() {
+	McpServerManager(GhidraEnv env, Settings settings) {
+		this.env = env;
+		this.settings = settings;
 	}
 
 	public static McpServerManager get() {
@@ -95,7 +117,7 @@ public final class McpServerManager implements ToolPolicy {
 	 * window set (each window's options are only a copy). Every window is told afterwards, to
 	 * show the result.
 	 *
-	 * <p>A port or token change restarts a running server; the write, destructive and script
+	 * <p>A port, token or profile change restarts a running server; the write, destructive and script
 	 * switches take effect on the next call.
 	 */
 	public void update(UnaryOperator<Settings> change) {
@@ -109,15 +131,17 @@ public final class McpServerManager implements ToolPolicy {
 			settings = s;
 			s.save();
 			boolean restart = s.effectivePort() != old.effectivePort() ||
-				!Objects.equals(s.effectiveToken(), old.effectiveToken());
-			if (server != null && restart) {
+				!Objects.equals(s.effectiveToken(), old.effectiveToken()) ||
+				s.profile() != old.profile();
+			if (restart && (state == State.STARTING || state == State.LISTENING ||
+				state == State.FAILED)) {
 				restart();
 			}
-			else if (server == null && s.autoStart() && !old.autoStart() && !clients.isEmpty()) {
-				startAsync();
+			else if (s.autoStart() && !old.autoStart()) {
+				start();
 			}
 			else {
-				setStatus(status); // refresh listeners (e.g. status window)
+				publishStatus();
 			}
 			notify = List.copyOf(settingsListeners);
 		}
@@ -185,9 +209,9 @@ public final class McpServerManager implements ToolPolicy {
 	/** Registers a client (Ghidra itself, or a plugin instance); starts the server for the first. */
 	public synchronized void attach(Object client, Consumer<String> statusListener) {
 		statusListeners.add(statusListener);
-		statusListener.accept(status);
+		statusListener.accept(status());
 		if (clients.add(client) && clients.size() == 1 && settings.autoStart()) {
-			startAsync();
+			start();
 		}
 	}
 
@@ -200,49 +224,61 @@ public final class McpServerManager implements ToolPolicy {
 	}
 
 	public synchronized boolean isRunning() {
-		return server != null && server.host().isRunning();
+		return state == State.LISTENING;
 	}
 
 	/** The endpoint URL clients should connect to. */
 	public synchronized String endpoint() {
-		return server != null ? server.host().endpoint().toString()
+		return state == State.LISTENING ? server.host().endpoint().toString()
 				: "http://" + McpServerHost.LOOPBACK + ":" + settings.effectivePort() +
 					McpServerHost.ENDPOINT;
 	}
 
-	/** Tool calls served since Ghidra started. */
-	public synchronized long callCount() {
-		return callsBeforeRestart + (server == null ? 0 : server.registry().callCount());
+	synchronized ConnectionStatus connectionStatus() {
+		int toolCount = isRunning() ? server.registry().list().size() : 0;
+		long callCount = callsBeforeRestart + (server == null ? 0 : server.registry().callCount());
+		Project project = env.project();
+		String projectName = project == null || project.isClosed() ? null : project.getName();
+		return new ConnectionStatus(state, endpoint(), projectName,
+			settings.effectiveToken() != null, settings.profile(),
+			toolCount, callCount, lastError, lifecycleRequest);
 	}
 
-	public synchronized int toolCount() {
-		return server == null ? 0 : server.registry().list().size();
-	}
-
-	public synchronized String lastError() {
-		return lastError;
+	synchronized CompletableFuture<ConnectionCheck.Result> testConnection(long revision) {
+		if (!isRunning() || lifecycleRequest != revision) {
+			return CompletableFuture.completedFuture(ConnectionCheck.Result.SERVER_CHANGED);
+		}
+		// Capture the bound URL and credentials together before a settings change can restart it.
+		URI uri = server.host().endpoint();
+		String token = settings.effectiveToken();
+		return CompletableFuture.supplyAsync(() -> ConnectionCheck.check(uri, token));
 	}
 
 	public synchronized String status() {
-		return status;
+		return "BangerMCP: " + state.name().toLowerCase(Locale.ROOT) +
+			switch (state) {
+				case LISTENING -> " on " + endpoint();
+				case FAILED -> " to start (" + lastError + ")";
+				default -> "";
+			};
 	}
 
 	public synchronized void restart() {
-		stop();
-		startAsync();
+		if (!clients.isEmpty()) {
+			requestLifecycle(true);
+		}
 	}
 
 	public synchronized void stop() {
-		if (server != null) {
-			callsBeforeRestart += server.registry().callCount();
-			server.stop();
-			server = null;
+		if (state != State.STOPPED && state != State.STOPPING) {
+			requestLifecycle(false);
 		}
-		setStatus("BangerMCP: stopped");
 	}
 
 	public synchronized void start() {
-		startAsync();
+		if (state != State.LISTENING && state != State.STARTING) {
+			restart();
+		}
 	}
 
 	/**
@@ -259,48 +295,97 @@ public final class McpServerManager implements ToolPolicy {
 		t.start();
 	}
 
-	/** Starts the server off the calling (usually Swing) thread. */
-	private void startAsync() {
-		Thread t = new Thread(this::doStart, "BangerMCP-start");
-		t.setDaemon(true);
-		t.start();
+	/** Called under the manager lock. The worker performs all network and shutdown work. */
+	private void requestLifecycle(boolean start) {
+		long request = ++lifecycleRequest;
+		state = start ? State.STARTING : State.STOPPING;
+		lastError = null;
+		lifecycle.execute(() -> applyLifecycle(request, start));
+		publishStatus();
 	}
 
-	private void doStart() {
-		int port;
-		Exception failure;
+	private void applyLifecycle(long request, boolean start) {
+		BangerMcp.Server previous;
 		synchronized (this) {
-			if (server != null || clients.isEmpty()) {
+			if (request != lifecycleRequest) {
 				return;
 			}
-			Settings s = settings;
-			port = s.effectivePort();
-			BangerMcp.Server srv = BangerMcp.createServer(env, port, this, s.effectiveToken());
+			previous = server;
+		}
+		if (previous != null) {
 			try {
-				srv.start();
-				server = srv;
-				lastError = null;
-				setStatus("BangerMCP: listening on " + srv.host().endpoint());
-				return;
+				previous.stop();
 			}
-			catch (Exception e) {
-				failure = e;
-				lastError = e.getMessage();
-				setStatus("BangerMCP: failed to start (" + e.getMessage() + ")");
+			catch (RuntimeException e) {
+				Msg.error(this, "BangerMCP could not release server resources", e);
+			}
+			finally {
+				synchronized (this) {
+					callsBeforeRestart += previous.registry().callCount();
+					server = null;
+				}
 			}
 		}
-		// Outside the lock: the dialog waits on the Swing thread, which may call back into us.
-		Msg.showError(this, null, "BangerMCP could not start",
-			"The MCP server could not start on port " + port + ":\n" + failure.getMessage() +
-				"\n\nChange the port in Edit > Tool Options > BangerMCP (or set the " +
-				Settings.PORT_ENV + " environment variable).",
-			failure);
+		Settings current;
+		synchronized (this) {
+			if (request != lifecycleRequest) {
+				return;
+			}
+			if (!start) {
+				state = State.STOPPED;
+				publishStatus();
+				return;
+			}
+			current = settings;
+		}
+		startServer(request, current);
 	}
 
-	private void setStatus(String s) {
-		status = s;
+	private void startServer(long request, Settings current) {
+		int port = current.effectivePort();
+		BangerMcp.Server candidate;
+		try {
+			candidate = BangerMcp.createServer(env, port, this, current.effectiveToken(),
+				current.profile());
+			candidate.start();
+		}
+		catch (Exception | LinkageError e) {
+			String error = Objects.toString(e.getMessage(), e.getClass().getSimpleName());
+			synchronized (this) {
+				if (request != lifecycleRequest) {
+					return;
+				}
+				state = State.FAILED;
+				lastError = error;
+				publishStatus();
+			}
+			Swing.runLater(() -> {
+				synchronized (this) {
+					if (request != lifecycleRequest) {
+						return;
+					}
+				}
+				Msg.showError(this, null, "BangerMCP could not start",
+					"The MCP server could not start on port " + port + ".\n" + error +
+						"\n\nCheck Edit > Tool Options > BangerMCP or " + Settings.PORT_ENV + ".",
+					e);
+			});
+			return;
+		}
+		synchronized (this) {
+			// If a newer request arrived during startup, its worker task will stop this server.
+			server = candidate;
+			if (request == lifecycleRequest) {
+				state = State.LISTENING;
+				publishStatus();
+			}
+		}
+	}
+
+	private void publishStatus() {
+		String text = status();
 		for (Consumer<String> l : List.copyOf(statusListeners)) {
-			l.accept(s);
+			l.accept(text);
 		}
 	}
 }

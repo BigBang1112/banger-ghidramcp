@@ -106,7 +106,7 @@ tasks.named('buildExtension', Zip) {
 	// source paths (relative to the project directory), not paths inside the zip.
 	// ghidra/: CI unpacks Ghidra into the checkout, and Ghidra's task zips the whole project
 	// directory, so without this every release zip would carry a 550 MB copy of Ghidra.
-	exclude 'PLAN*.md', 'CONTRIBUTING.md', 'gradle.properties', 'gradle/**', '.gitignore', '.git/**',
+	exclude 'PLAN*.md', 'CONNECTOR_PLAN.md', 'CONTRIBUTING.md', 'gradle.properties', 'gradle/**', '.gitignore', '.git/**',
 		'.github/**', '.editorconfig', 'ci/**', 'config/**', 'test-fixtures/**', 'ghidra/**'
 	from(shadowExtensionJar) {
 		into "${project.name}/lib"

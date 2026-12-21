@@ -11,6 +11,7 @@ import java.util.Set;
 import java.util.regex.MatchResult;
 import java.util.regex.Pattern;
 
+import banger.mcp.ToolProfile;
 import banger.mcp.ghidra.Fmt;
 import banger.mcp.ghidra.GhidraContext;
 import banger.mcp.ghidra.Targets;
@@ -59,10 +60,29 @@ import ghidra.util.task.TaskMonitor;
  */
 public final class WriteTools {
 
-	/** Tools allowed inside batch_annotate. */
-	private static final Set<String> BATCHABLE = Set.of("rename", "set_comment", "set_signature",
-		"set_variable", "set_data_type", "define_types", "create_function", "delete_function",
-		"set_bookmark", "delete_bookmark");
+	private static final ProgramEdit RENAME = new ProgramEdit("rename", ToolDef.Hints.WRITE,
+		(ctx, program, args) -> rename(program, args));
+	private static final ProgramEdit SET_COMMENT =
+		new ProgramEdit("set_comment", ToolDef.Hints.WRITE,
+			(ctx, program, args) -> setComment(program, args));
+	private static final ProgramEdit SET_SIGNATURE =
+		new ProgramEdit("set_signature", ToolDef.Hints.WRITE,
+			(ctx, program, args) -> setSignature(program, args));
+	private static final ProgramEdit SET_VARIABLE =
+		new ProgramEdit("set_variable", ToolDef.Hints.WRITE,
+			WriteTools::setVariable);
+	private static final ProgramEdit SET_DATA_TYPE =
+		new ProgramEdit("set_data_type", ToolDef.Hints.WRITE,
+			WriteTools::setDataType);
+	private static final ProgramEdit DEFINE_TYPES =
+		new ProgramEdit("define_types", ToolDef.Hints.WRITE,
+			(ctx, program, args) -> defineTypes(program, args.requireString("c_code")));
+	private static final List<ProgramEdit> ANNOTATIONS = List.of(RENAME, SET_COMMENT, SET_SIGNATURE,
+		SET_VARIABLE, SET_DATA_TYPE, DEFINE_TYPES);
+	private static final List<ProgramEdit> LISTING_EDITS = List.of(ListingTools.CREATE_FUNCTION,
+		ListingTools.DELETE_FUNCTION, ListingTools.SET_BOOKMARK, ListingTools.DELETE_BOOKMARK);
+
+	private record BatchOperation(ProgramEdit edit, ToolArgs args) {}
 
 	/** Values of the 'source' argument of the edit tools. */
 	static final String[] SOURCES = { "user_defined", "imported", "analysis" };
@@ -109,8 +129,8 @@ public final class WriteTools {
 		return ns;
 	}
 
-	public static void register(ToolRegistry registry, GhidraContext ctx) {
-		registry.register(new ToolDef("rename", "Rename",
+	private static List<ToolDef> annotationTools(GhidraContext ctx) {
+		ToolDef rename = RENAME.tool(ctx, "Rename",
 			"Renames a function, label, global variable, namespace or class. If the address has " +
 				"only a default name (DAT_/LAB_), a label is created. A qualified new name " +
 				"('ns::Class::name') also moves the symbol into that namespace, creating it if " +
@@ -128,10 +148,9 @@ public final class WriteTools {
 							"global namespace). When given, new_name is not split at '::'.")
 					.choice("source", SOURCE_DOC, SOURCES)
 					.required("new_name")
-					.build(),
-			ToolDef.Hints.WRITE, args -> rename(ctx.program(args), args)));
+					.build());
 
-		registry.register(new ToolDef("set_comment", "Set comment",
+		ToolDef comment = SET_COMMENT.tool(ctx, "Set comment",
 			"Sets or clears a comment. Default type: 'plate' at a function entry, else 'eol'. " +
 				"An empty comment removes it.",
 			Schema.object()
@@ -140,10 +159,9 @@ public final class WriteTools {
 					.string("comment", "Comment text; empty to remove.")
 					.choice("type", "Comment type.", "eol", "pre", "post", "plate", "repeatable")
 					.required("comment")
-					.build(),
-			ToolDef.Hints.WRITE, args -> setComment(ctx.program(args), args)));
+					.build());
 
-		registry.register(new ToolDef("set_signature", "Set function signature",
+		ToolDef signature = SET_SIGNATURE.tool(ctx, "Set function signature",
 			"Sets a function's prototype from C, e.g. 'int checksum(Packet *pkt, int len)', " +
 				"and/or its calling convention. Parameter names and types and the return type " +
 				"are applied; the function name in the text is ignored (use rename). A calling " +
@@ -162,10 +180,9 @@ public final class WriteTools {
 						"Calling convention to set, e.g. '__stdcall' or '__thiscall'; " +
 							"'default' for the compiler's default.")
 					.choice("source", SOURCE_DOC, SOURCES)
-					.build(),
-			ToolDef.Hints.WRITE, args -> setSignature(ctx.program(args), args)));
+					.build());
 
-		registry.register(new ToolDef("set_variable", "Rename or retype a variable",
+		ToolDef variable = SET_VARIABLE.tool(ctx, "Rename or retype a variable",
 			"Renames and/or retypes a local variable or parameter as shown in the decompiler " +
 				"output (e.g. 'uVar1', 'param_2', 'local_18'). Use names exactly as decompile prints them.",
 			Schema.object()
@@ -177,10 +194,9 @@ public final class WriteTools {
 						"New data type, e.g. 'uint', 'Packet *', 'char[16]' (optional).")
 					.choice("source", SOURCE_DOC, SOURCES)
 					.required("variable")
-					.build(),
-			ToolDef.Hints.WRITE, args -> setVariable(ctx, ctx.program(args), args)));
+					.build());
 
-		registry.register(new ToolDef("set_data_type", "Set data type",
+		ToolDef dataType = SET_DATA_TYPE.tool(ctx, "Set data type",
 			"Applies a data type at an address (e.g. make a global a 'Packet' or 'char[32]'). " +
 				"Replaces a data item that starts there; fails if it would overlap other defined " +
 				"data unless force=true (destructive: clears the conflicting items).",
@@ -192,10 +208,9 @@ public final class WriteTools {
 					.bool("force",
 						"Clear any conflicting data. Destructive; disabled unless allowed in settings.")
 					.required("type")
-					.build(),
-			ToolDef.Hints.WRITE, args -> setDataType(ctx, ctx.program(args), args)));
+					.build());
 
-		registry.register(new ToolDef("define_types", "Define data types from C",
+		ToolDef defineTypes = DEFINE_TYPES.tool(ctx, "Define data types from C",
 			"Adds structures, unions, enums and typedefs to the program from C declarations, e.g. " +
 				"'struct Header { uint magic; ushort version; };'. Types already in the program " +
 				"can be referenced. Returns the created type paths.",
@@ -203,32 +218,48 @@ public final class WriteTools {
 					.program()
 					.string("c_code", "One or more C type declarations.")
 					.required("c_code")
-					.build(),
-			ToolDef.Hints.WRITE,
-			args -> defineTypes(ctx.program(args), args.requireString("c_code"))));
+					.build());
+		return List.of(rename, comment, signature, variable, dataType, defineTypes);
+	}
 
+	/** Registers annotation and persistence operations for a tool profile. */
+	public static void register(ToolRegistry registry, GhidraContext ctx, ToolProfile profile) {
+		Map<String, ProgramEdit> batchEdits = new LinkedHashMap<>();
+		ANNOTATIONS.forEach(edit -> batchEdits.put(edit.name(), edit));
+		List<ToolDef> annotations = annotationTools(ctx);
+		Map<String, Object> operationSchema;
+		if (profile == ToolProfile.FULL) {
+			annotations.forEach(registry::register);
+			LISTING_EDITS.forEach(edit -> batchEdits.put(edit.name(), edit));
+			operationSchema = Schema.object()
+					.string("tool", "Edit to apply.")
+					.anyObject("args", "Arguments for the edit. The batch selects the program.")
+					.required("tool", "args")
+					.build();
+		}
+		else {
+			// These profiles expose only the batch tool, so describe each edit's arguments there.
+			operationSchema =
+				Map.of("oneOf", annotations.stream().map(WriteTools::batchSchema).toList());
+		}
 		registry.register(new ToolDef("batch_annotate", "Batch annotate",
 			"Applies several edits as ONE undo step, all-or-nothing: if any edit fails, none are " +
-				"kept. Each operation is {\"tool\": <rename|set_comment|set_signature|set_variable|" +
-				"set_data_type|define_types|create_function|delete_function|set_bookmark|" +
-				"delete_bookmark>, \"args\": {...}}. All operations apply to 'program'.",
+				"kept. All operations apply to 'program'. Supported edits: " +
+				String.join(", ", batchEdits.keySet()) + ".",
 			Schema.object()
 					.program()
-					.array("operations", "The edits, in order.", Schema.object()
-							.string("tool", "Tool name.")
-							.anyObject("args", "Arguments for that tool (without 'program').")
-							.required("tool", "args")
-							.build())
+					.array("operations", "The edits, in order.", operationSchema)
 					.string("description", "Optional label for the undo step.")
 					.required("operations")
 					.build(),
-			ToolDef.Hints.WRITE, args -> batch(registry, ctx, args)));
+			ToolDef.Hints.WRITE, args -> batch(registry, ctx, args, batchEdits)));
 
 		registry.register(new ToolDef("undo", "Undo last MCP edit",
 			"Undoes the most recent change to the program, but only if it was made through MCP " +
 				"(its undo label starts with 'MCP:'). Changes the user made in Ghidra are never undone.",
 			Schema.object().program().build(),
-			ToolDef.Hints.WRITE, args -> undo(ctx, ctx.program(args))));
+			ToolDef.Hints.WRITE,
+			args -> undo(ctx, ctx.program(args), profile != ToolProfile.CORE)));
 
 		registry.register(new ToolDef("save_program", "Save program",
 			"Saves the program to the project. Needed for programs that are not open in a Ghidra " +
@@ -239,6 +270,18 @@ public final class WriteTools {
 					.string("description", "Optional save comment.")
 					.build(),
 			ToolDef.Hints.WRITE, args -> save(ctx.program(args), args)));
+	}
+
+	private static Map<String, Object> batchSchema(ToolDef annotation) {
+		Map<String, Object> args = new LinkedHashMap<>(annotation.inputSchema());
+		Map<?, ?> properties = new LinkedHashMap<>((Map<?, ?>) args.get("properties"));
+		properties.remove("program");
+		properties.remove("expected_project");
+		args.put("properties", properties);
+		return Map.of("type", "object", "description", annotation.description(), "properties",
+			Map.of("tool", Map.of("type", "string", "enum", List.of(annotation.name())), "args",
+				args),
+			"required", List.of("tool", "args"));
 	}
 
 	// -------------------------------------------------------------------------------------------
@@ -570,56 +613,52 @@ public final class WriteTools {
 	// -------------------------------------------------------------------------------------------
 
 	@SuppressWarnings("unchecked")
-	private static ToolResult batch(ToolRegistry registry, GhidraContext ctx, ToolArgs args) {
+	private static ToolResult batch(ToolRegistry registry, GhidraContext ctx, ToolArgs args,
+			Map<String, ProgramEdit> edits) {
 		Program p = ctx.program(args);
 		Object raw = args.asMap().get("operations");
 		if (!(raw instanceof List<?> ops) || ops.isEmpty()) {
 			throw new ToolException("'operations' must be a non-empty array.");
 		}
-		List<Map<String, Object>> parsed = new ArrayList<>();
+		List<BatchOperation> parsed = new ArrayList<>();
 		for (Object o : ops) {
 			if (!(o instanceof Map<?, ?> m) || !(m.get("tool") instanceof String tool)) {
 				throw new ToolException("Each operation needs a 'tool' name and an 'args' object.");
 			}
-			if (!BATCHABLE.contains(tool)) {
+			ProgramEdit edit = edits.get(tool);
+			if (edit == null) {
 				throw new ToolException(
 					"'" + tool + "' cannot be used in batch_annotate. Allowed: " +
-						String.join(", ", BATCHABLE));
+						String.join(", ", edits.keySet()));
 			}
 			Map<String, Object> opArgs = m.get("args") instanceof Map<?, ?> am
 					? new LinkedHashMap<>((Map<String, Object>) am)
-					: new LinkedHashMap<>();
-			opArgs.put("program", p.getDomainFile().getPathname());
-			Map<String, Object> op = new LinkedHashMap<>();
-			op.put("tool", tool);
-			op.put("args", opArgs);
-			parsed.add(op);
+					: Map.of();
+			parsed.add(new BatchOperation(edit, new ToolArgs(opArgs)));
 		}
 		String label = args.string("description", "batch of " + parsed.size() + " edits");
 		List<Object> results = new ArrayList<>();
 		Writes.run(p, label, () -> {
-			int i = 0;
-			for (Map<String, Object> op : parsed) {
-				ToolDef def = registry.find((String) op.get("tool"));
-				registry.policy().check(def);
+			for (int i = 0; i < parsed.size(); i++) {
+				BatchOperation op = parsed.get(i);
+				ProgramEdit edit = op.edit();
+				registry.policy().check(edit.name(), edit.hints());
 				try {
-					ToolResult r =
-						def.handler().call(new ToolArgs((Map<String, Object>) op.get("args")));
+					ToolResult r = edit.handler().apply(ctx, p, op.args());
 					results.add(com.google.gson.JsonParser.parseString(r.text()));
 				}
 				catch (ToolException e) {
 					throw new ToolException(
-						"Operation " + i + " (" + op.get("tool") + ") failed, " +
+						"Operation " + i + " (" + edit.name() + ") failed, " +
 							"so no edits were applied: " + e.getMessage());
 				}
-				i++;
 			}
 			return null;
 		});
 		return ToolResult.json(Map.of("applied", parsed.size(), "results", results));
 	}
 
-	private static ToolResult undo(GhidraContext ctx, Program p) {
+	private static ToolResult undo(GhidraContext ctx, Program p, boolean versionTracking) {
 		// Checking the undo name and undoing must not be split by another write, or the undo
 		// would revert that write instead of the step that was checked.
 		return Writes.exclusive(p, "Undo", () -> {
@@ -633,7 +672,9 @@ public final class WriteTools {
 			}
 			p.undo();
 			// An undo of markup also reverts the version tracking session it was applied with.
-			VtTools.sessions(ctx).restored(p);
+			if (versionTracking) {
+				VtTools.sessions(ctx).restored(p);
+			}
 			Map<String, Object> out = new LinkedHashMap<>();
 			out.put("undone", name);
 			out.put("next_undo", p.canUndo() ? p.getUndoName() : null);

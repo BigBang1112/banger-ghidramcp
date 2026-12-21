@@ -36,7 +36,7 @@ The two fixture flavors cover different things:
 - **MSVC + PDB** (`build-msvc.bat`) builds v1 and v2 for x64 plus v1 for x86, and every integration test uses it.
 - **ELF + DWARF** (`build-dwarf.sh`) builds v1 and v2 plus an i386 v1 when the toolchain can. The DWARF, pipeline and cross-architecture tests use it.
 
-`gradlew test -Pdump` writes tool output to `build/it-ghidra/`. `ci/smoke-test.sh <ghidra-dir> <zip> <v1> <v2>` installs a built zip into a throwaway Ghidra and drives it over HTTP.
+`gradlew test -Pdump` writes tool output to `build/it-ghidra/`. `ci/smoke-test.sh <ghidra-dir> <zip> <v1>` installs a built zip into a throwaway Ghidra and checks MCP connection and program discovery over HTTP. Pass a second fixture to exercise the Version Tracking workflow separately.
 
 ## CI
 

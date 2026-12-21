@@ -10,6 +10,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
 
 import banger.mcp.BangerMcp;
+import banger.mcp.ToolProfile;
 import banger.mcp.ghidra.FixedGhidraEnv;
 import banger.mcp.ghidra.GhidraContext;
 import banger.mcp.server.ToolDef;
@@ -47,7 +48,7 @@ final class GhidraFixture {
 			this.context =
 				new GhidraContext(new FixedGhidraEnv(project.getProject(), List.of(programs)));
 			context.policy(policy);
-			this.registry = BangerMcp.tools(context);
+			this.registry = BangerMcp.tools(context, ToolProfile.FULL);
 		}
 
 		/** Calls a tool; fails the test on an error result. */

@@ -5,6 +5,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Predicate;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -15,9 +16,19 @@ public final class ToolRegistry {
 	private static final Logger LOG = LogManager.getLogger(ToolRegistry.class);
 
 	private final Map<String, ToolDef> tools = new LinkedHashMap<>();
+	private final Predicate<String> advertised;
+
+	public ToolRegistry() {
+		this(name -> true);
+	}
+
+	/** Creates a registry that registers only tools accepted by the selected catalog. */
+	public ToolRegistry(Predicate<String> advertised) {
+		this.advertised = advertised;
+	}
 
 	public synchronized ToolRegistry register(ToolDef tool) {
-		if (tools.putIfAbsent(tool.name(), tool) != null) {
+		if (advertised.test(tool.name()) && tools.putIfAbsent(tool.name(), tool) != null) {
 			throw new IllegalArgumentException("Duplicate tool: " + tool.name());
 		}
 		return this;

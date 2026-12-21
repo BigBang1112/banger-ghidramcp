@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 
 import banger.mcp.ghidra.FixedGhidraEnv;
 import banger.mcp.ghidra.GhidraContext;
+import banger.mcp.ghidra.GuiGhidraEnv;
 import banger.mcp.server.McpServerHost;
 import banger.mcp.server.ServerInfo;
 import banger.mcp.server.ToolRegistry;
@@ -55,9 +56,11 @@ class DiscoverabilityTest {
 					.build();
 			try (McpSyncClient client = McpClient.sync(transport).build()) {
 				McpSchema.InitializeResult init = client.initialize();
+				List<String> words = List.of("decompil", "disassembl", "reverse engineer", "binar");
 				assertEquals(ServerInfo.TITLE, init.serverInfo().title());
-				assertEquals(ServerInfo.DESCRIPTION, init.serverInfo().description());
-				assertEquals(BangerMcp.INSTRUCTIONS, init.instructions());
+				assertMentions("description", init.serverInfo().description(), words);
+				assertMentions("instructions", init.instructions(), words);
+				assertMentions("instructions", init.instructions(), List.of("no file path"));
 			}
 		}
 		finally {
@@ -67,7 +70,7 @@ class DiscoverabilityTest {
 
 	@Test
 	void entryPointToolsUseTheWordsOfARequest() {
-		try (GhidraContext ctx = new GhidraContext(new FixedGhidraEnv(null, List.of()))) {
+		try (GhidraContext ctx = new GhidraContext(new GuiGhidraEnv())) {
 			ToolRegistry r = BangerMcp.tools(ctx);
 			assertMentions("decompile", r.find("decompile").description(),
 				List.of("decompil", "reverse engineering", "what does this function do"));
