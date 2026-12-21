@@ -22,11 +22,17 @@ WORK="$(mktemp -d)"
 SERVER_PID=""
 trap '[ -n "$SERVER_PID" ] && kill "$SERVER_PID" 2>/dev/null; rm -rf "$WORK" 2>/dev/null || true' EXIT
 
+extract_zip() { unzip -q "$1" -d "$2"; }
+
 # Git Bash on Windows: use the .bat launcher and Windows paths (handy for running locally).
 case "$(uname -s)" in
 	MINGW* | MSYS* | CYGWIN*)
 		win() { cygpath -w "$1"; }
 		headless() { cmd //c "$(win "$GHIDRA/support/analyzeHeadless.bat")" "$@" < /dev/null; }
+		# The Windows runner uses 7-Zip to install Ghidra and may lack unzip.
+		if command -v 7z > /dev/null; then
+			extract_zip() { 7z x -y "-o$(win "$2")" "$(win "$1")" > /dev/null; }
+		fi
 		;;
 	*)
 		win() { printf '%s' "$1"; }
@@ -42,7 +48,7 @@ mkdir -p "$WORK/project"
 for app in ghidra "${USER:-${USERNAME:-$(id -un)}}-ghidra"; do
 	ext="$WORK/settings/$app/ghidra_${version}_PUBLIC/Extensions"
 	mkdir -p "$ext"
-	unzip -q "$ZIP" -d "$ext"
+	extract_zip "$ZIP" "$ext"
 	echo "Installed $(basename "$ZIP") into $ext"
 done
 
