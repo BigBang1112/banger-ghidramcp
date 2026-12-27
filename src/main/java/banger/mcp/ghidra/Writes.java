@@ -390,9 +390,10 @@ public final class Writes {
 		return new ToolException(obj.getName() + " is being changed by " + job.id() + " (" +
 			job.name() + ", " + job.activity() + ", running for " +
 			Math.round(job.elapsedSeconds()) + " s), so this change was not made. Wait for " +
-			"it with job_status {\"job_id\": \"" + job.id() + "\", \"wait_seconds\": " +
-			Jobs.MAX_WAIT_SECONDS + "} and try again when it is done, or stop it with " +
-			"job_cancel.");
+			"it with version_tracking {\"tool\": \"job_status\", \"args\": {\"job_id\": \"" +
+			job.id() + "\", \"wait_seconds\": " + Jobs.MAX_WAIT_SECONDS +
+			"}} and try again when it is done, or stop it with " +
+			"its job_cancel tool.");
 	}
 
 	private static String message(Throwable e) {

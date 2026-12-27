@@ -110,7 +110,8 @@ public final class TypePorter {
 			found.removeIf(t -> t instanceof BuiltInDataType);
 			if (found.isEmpty()) {
 				throw new ToolException(
-					"No type named " + n + " in " + src.getName() + " (try search_types).");
+					"No type named " + n + " in " + src.getName() +
+						". Find it with get_type.");
 			}
 			if (found.size() > 1) {
 				throw new ToolException("Type name " + n + " is ambiguous; use a path: " +

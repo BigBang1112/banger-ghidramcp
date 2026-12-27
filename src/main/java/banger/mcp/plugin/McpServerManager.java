@@ -14,7 +14,6 @@ import java.util.function.Consumer;
 import java.util.function.UnaryOperator;
 
 import banger.mcp.BangerMcp;
-import banger.mcp.ToolProfile;
 import banger.mcp.ghidra.GhidraEnv;
 import banger.mcp.ghidra.GuiGhidraEnv;
 import banger.mcp.server.McpServerHost;
@@ -44,7 +43,7 @@ public final class McpServerManager implements ToolPolicy {
 	}
 
 	record ConnectionStatus(State state, String endpoint, String project, boolean tokenRequired,
-			ToolProfile profile, int toolCount, long callCount, String error, long revision) {}
+			int toolCount, long callCount, String error, long revision) {}
 
 	/** The client that stands for Ghidra itself; never detached. */
 	private static final Object APPLICATION = new Object() {
@@ -106,19 +105,14 @@ public final class McpServerManager implements ToolPolicy {
 		return settings.allowDestructive();
 	}
 
-	@Override
-	public boolean allowScripts() {
-		return settings.allowScripts();
-	}
-
 	/**
 	 * Changes the shared settings. {@code change} gets the current settings and returns them
 	 * with the fields the user edited, so an edit in one window never reverts what another
 	 * window set (each window's options are only a copy). Every window is told afterwards, to
 	 * show the result.
 	 *
-	 * <p>A port, token or profile change restarts a running server; the write, destructive and script
-	 * switches take effect on the next call.
+	 * <p>A port or token change restarts a running server; the write and destructive switches take
+	 * effect on the next call.
 	 */
 	public void update(UnaryOperator<Settings> change) {
 		List<Runnable> notify;
@@ -131,8 +125,7 @@ public final class McpServerManager implements ToolPolicy {
 			settings = s;
 			s.save();
 			boolean restart = s.effectivePort() != old.effectivePort() ||
-				!Objects.equals(s.effectiveToken(), old.effectiveToken()) ||
-				s.profile() != old.profile();
+				!Objects.equals(s.effectiveToken(), old.effectiveToken());
 			if (restart && (state == State.STARTING || state == State.LISTENING ||
 				state == State.FAILED)) {
 				restart();
@@ -240,7 +233,7 @@ public final class McpServerManager implements ToolPolicy {
 		Project project = env.project();
 		String projectName = project == null || project.isClosed() ? null : project.getName();
 		return new ConnectionStatus(state, endpoint(), projectName,
-			settings.effectiveToken() != null, settings.profile(),
+			settings.effectiveToken() != null,
 			toolCount, callCount, lastError, lifecycleRequest);
 	}
 
@@ -345,8 +338,7 @@ public final class McpServerManager implements ToolPolicy {
 		int port = current.effectivePort();
 		BangerMcp.Server candidate;
 		try {
-			candidate = BangerMcp.createServer(env, port, this, current.effectiveToken(),
-				current.profile());
+			candidate = BangerMcp.createServer(env, port, this, current.effectiveToken());
 			candidate.start();
 		}
 		catch (Exception | LinkageError e) {

@@ -3,14 +3,16 @@ package banger.mcp.it;
 import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
 
 import banger.mcp.BangerMcp;
-import banger.mcp.ToolProfile;
 import banger.mcp.ghidra.FixedGhidraEnv;
 import banger.mcp.ghidra.GhidraContext;
 import banger.mcp.server.ToolDef;
@@ -24,6 +26,8 @@ import ghidra.base.project.GhidraProject;
 import ghidra.framework.Application;
 import ghidra.framework.HeadlessGhidraApplicationConfiguration;
 import ghidra.framework.model.DomainFile;
+import ghidra.program.model.data.DataType;
+import ghidra.program.model.data.Structure;
 import ghidra.program.model.listing.Program;
 import ghidra.program.util.GhidraProgramUtilities;
 import ghidra.util.task.TaskMonitor;
@@ -48,7 +52,7 @@ final class GhidraFixture {
 			this.context =
 				new GhidraContext(new FixedGhidraEnv(project.getProject(), List.of(programs)));
 			context.policy(policy);
-			this.registry = BangerMcp.tools(context, ToolProfile.FULL);
+			this.registry = BangerMcp.tools(context);
 		}
 
 		/** Calls a tool; fails the test on an error result. */
@@ -61,11 +65,7 @@ final class GhidraFixture {
 		}
 
 		ToolResult callRaw(String tool, Map<String, Object> args) {
-			ToolDef def = registry.find(tool);
-			if (def == null) {
-				throw new AssertionError("No tool " + tool);
-			}
-			return registry.invoke(def, args);
+			return invoke(registry, tool, args);
 		}
 
 		JsonElement json(String tool, Map<String, Object> args) {
@@ -73,11 +73,61 @@ final class GhidraFixture {
 		}
 	}
 
+	private static final Set<String> EDITS = Set.of("rename", "set_comment", "set_signature",
+		"set_variable", "set_data_type", "define_types");
+
+	/**
+	 * Calls a tool the way a client reaches it: the vt_* and job_* tools through
+	 * version_tracking, and a single edit as a batch of one, whose only result is returned.
+	 */
+	static ToolResult invoke(ToolRegistry registry, String tool, Map<String, Object> args) {
+		if (tool.startsWith("vt_") || tool.startsWith("job_")) {
+			return invokeServed(registry, "version_tracking", Map.of("tool", tool, "args", args));
+		}
+		if (!EDITS.contains(tool)) {
+			return invokeServed(registry, tool, args);
+		}
+		Map<String, Object> edit = new LinkedHashMap<>(args);
+		Map<String, Object> batch = new LinkedHashMap<>();
+		for (String outer : List.of("program", "expected_project")) {
+			if (edit.containsKey(outer)) {
+				batch.put(outer, edit.remove(outer));
+			}
+		}
+		batch.put("operations", List.of(Map.of("tool", tool, "args", edit)));
+		ToolResult r = invokeServed(registry, "batch_annotate", batch);
+		return r.isError() ? r
+				: ToolResult.text(JsonParser.parseString(r.text())
+						.getAsJsonObject()
+						.getAsJsonArray("results")
+						.get(0)
+						.toString());
+	}
+
+	private static ToolResult invokeServed(ToolRegistry registry, String tool,
+			Map<String, Object> args) {
+		ToolDef def = registry.find(tool);
+		if (def == null) {
+			throw new AssertionError("No tool " + tool);
+		}
+		return registry.invoke(def, args);
+	}
+
+	/** The structure named {@code name}, whatever category it is in. */
+	static Structure structure(Program p, String name) {
+		List<DataType> found = new ArrayList<>();
+		p.getDataTypeManager().findDataTypes(name, found);
+		return found.stream()
+				.filter(Structure.class::isInstance)
+				.map(Structure.class::cast)
+				.findFirst()
+				.orElseThrow(() -> new AssertionError("No structure " + name));
+	}
+
 	/** Policy the tests can flip; defaults match a fresh install. */
 	static final class MutablePolicy implements ToolPolicy {
 		volatile boolean writes = true;
 		volatile boolean destructive = false;
-		volatile boolean scripts = false;
 
 		@Override
 		public boolean allowWrites() {
@@ -87,11 +137,6 @@ final class GhidraFixture {
 		@Override
 		public boolean allowDestructive() {
 			return destructive;
-		}
-
-		@Override
-		public boolean allowScripts() {
-			return scripts;
 		}
 	}
 

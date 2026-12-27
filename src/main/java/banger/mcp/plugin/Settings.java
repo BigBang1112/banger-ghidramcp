@@ -4,7 +4,6 @@ import java.security.SecureRandom;
 import java.util.Base64;
 
 import banger.mcp.BangerMcp;
-import banger.mcp.ToolProfile;
 import ghidra.framework.preferences.Preferences;
 
 /**
@@ -12,7 +11,7 @@ import ghidra.framework.preferences.Preferences;
  * session sees the same values. The {@value #PORT_ENV} environment variable overrides the port.
  */
 public record Settings(int port, boolean autoStart, boolean allowWrites, boolean allowDestructive,
-		boolean allowScripts, boolean requireToken, String token, ToolProfile profile) {
+		boolean requireToken, String token) {
 
 	public static final String PORT_ENV = "BANGER_MCP_PORT";
 
@@ -20,14 +19,11 @@ public record Settings(int port, boolean autoStart, boolean allowWrites, boolean
 	static final String P_AUTOSTART = "BangerMCP.autoStart";
 	static final String P_WRITES = "BangerMCP.allowWrites";
 	static final String P_DESTRUCTIVE = "BangerMCP.allowDestructive";
-	static final String P_SCRIPTS = "BangerMCP.allowScripts";
 	static final String P_REQUIRE_TOKEN = "BangerMCP.requireToken";
 	static final String P_TOKEN = "BangerMCP.token";
-	static final String P_PROFILE = "BangerMCP.profile";
 
 	public static final Settings DEFAULTS =
-		new Settings(BangerMcp.DEFAULT_PORT, true, true, false, false, false, "",
-			ToolProfile.DEFAULT);
+		new Settings(BangerMcp.DEFAULT_PORT, true, true, false, false, "");
 
 	public static Settings load() {
 		return new Settings(
@@ -35,10 +31,8 @@ public record Settings(int port, boolean autoStart, boolean allowWrites, boolean
 			boolPref(P_AUTOSTART, DEFAULTS.autoStart()),
 			boolPref(P_WRITES, DEFAULTS.allowWrites()),
 			boolPref(P_DESTRUCTIVE, DEFAULTS.allowDestructive()),
-			boolPref(P_SCRIPTS, DEFAULTS.allowScripts()),
 			boolPref(P_REQUIRE_TOKEN, DEFAULTS.requireToken()),
-			Preferences.getProperty(P_TOKEN, ""),
-			loadProfile());
+			Preferences.getProperty(P_TOKEN, ""));
 	}
 
 	public void save() {
@@ -46,53 +40,39 @@ public record Settings(int port, boolean autoStart, boolean allowWrites, boolean
 		Preferences.setProperty(P_AUTOSTART, Boolean.toString(autoStart));
 		Preferences.setProperty(P_WRITES, Boolean.toString(allowWrites));
 		Preferences.setProperty(P_DESTRUCTIVE, Boolean.toString(allowDestructive));
-		Preferences.setProperty(P_SCRIPTS, Boolean.toString(allowScripts));
 		Preferences.setProperty(P_REQUIRE_TOKEN, Boolean.toString(requireToken));
 		Preferences.setProperty(P_TOKEN, token == null ? "" : token);
-		Preferences.setProperty(P_PROFILE, profile.id());
 		Preferences.store();
 	}
 
 	// One field changed, the rest kept: windows apply only what the user edited.
 
 	public Settings withPort(int p) {
-		return new Settings(p, autoStart, allowWrites, allowDestructive, allowScripts,
-			requireToken, token, profile);
+		return new Settings(p, autoStart, allowWrites, allowDestructive, requireToken, token);
 	}
 
 	public Settings withAutoStart(boolean b) {
-		return new Settings(port, b, allowWrites, allowDestructive, allowScripts, requireToken,
-			token, profile);
+		return new Settings(port, b, allowWrites, allowDestructive, requireToken,
+			token);
 	}
 
 	public Settings withAllowWrites(boolean b) {
-		return new Settings(port, autoStart, b, allowDestructive, allowScripts, requireToken,
-			token, profile);
+		return new Settings(port, autoStart, b, allowDestructive, requireToken,
+			token);
 	}
 
 	public Settings withAllowDestructive(boolean b) {
-		return new Settings(port, autoStart, allowWrites, b, allowScripts, requireToken, token,
-			profile);
-	}
-
-	public Settings withAllowScripts(boolean b) {
-		return new Settings(port, autoStart, allowWrites, allowDestructive, b, requireToken,
-			token, profile);
+		return new Settings(port, autoStart, allowWrites, b, requireToken, token);
 	}
 
 	public Settings withRequireToken(boolean b) {
-		return new Settings(port, autoStart, allowWrites, allowDestructive, allowScripts, b,
-			token, profile);
+		return new Settings(port, autoStart, allowWrites, allowDestructive, b,
+			token);
 	}
 
 	public Settings withToken(String t) {
-		return new Settings(port, autoStart, allowWrites, allowDestructive, allowScripts,
-			requireToken, t == null ? "" : t, profile);
-	}
-
-	public Settings withProfile(ToolProfile p) {
-		return new Settings(port, autoStart, allowWrites, allowDestructive, allowScripts,
-			requireToken, token, p);
+		return new Settings(port, autoStart, allowWrites, allowDestructive, requireToken,
+			t == null ? "" : t);
 	}
 
 	/** The port actually used: the environment variable wins over the stored setting. */
@@ -109,8 +89,8 @@ public record Settings(int port, boolean autoStart, boolean allowWrites, boolean
 	/** A copy with a fresh random token if one is required but missing. */
 	public Settings withTokenIfNeeded() {
 		if (requireToken && (token == null || token.isBlank())) {
-			return new Settings(port, autoStart, allowWrites, allowDestructive, allowScripts, true,
-				newToken(), profile);
+			return new Settings(port, autoStart, allowWrites, allowDestructive, true,
+				newToken());
 		}
 		return this;
 	}
@@ -119,16 +99,6 @@ public record Settings(int port, boolean autoStart, boolean allowWrites, boolean
 		byte[] b = new byte[24];
 		new SecureRandom().nextBytes(b);
 		return Base64.getUrlEncoder().withoutPadding().encodeToString(b);
-	}
-
-	private static ToolProfile loadProfile() {
-		try {
-			return ToolProfile.parse(Preferences.getProperty(P_PROFILE, DEFAULTS.profile().id()));
-		}
-		catch (IllegalArgumentException e) {
-			// An unknown saved profile falls back to the default catalog.
-			return DEFAULTS.profile();
-		}
 	}
 
 	private static int intPref(String key, int def) {

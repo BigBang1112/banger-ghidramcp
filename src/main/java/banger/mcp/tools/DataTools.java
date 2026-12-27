@@ -6,6 +6,7 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
@@ -42,71 +43,75 @@ import ghidra.program.model.symbol.Reference;
 public final class DataTools {
 
 	private static final int MAX_STRING_REFS = 5;
+	private static final int MAX_STRING_CHARS = 200;
+	private static final int MIN_LISTED_LENGTH = 4;
+	private static final int DEFINITION_LINES = 300;
 
 	private DataTools() {
 	}
 
 	public static void register(ToolRegistry registry, GhidraContext ctx) {
-		registry.register(new ToolDef("search_types", "Search data types",
-			"Searches the program's data types (structures, unions, enums, typedefs, function " +
-				"definitions) by name. Built-in primitive types are skipped. Paged.",
-			Match.args(Schema.object().program(), "type names")
-					.choice("kind", "Only this kind. Default all.", "struct", "union", "enum",
-						"typedef", "function", "pointer", "array", "other")
-					.string("category",
-						"Only types whose category path starts with this, e.g. '/fixture'.")
-					.paging(100)
-					.build(),
-			ToolDef.Hints.READ_ONLY, args -> searchTypes(ctx.program(args), args)));
+		registry.register(new ToolDef("search_strings", "Search strings",
+			"Finds defined strings by their text, with the functions that reference each one.",
+			Match.args(Schema.object().program(), "the string text").paging(100).build(),
+			ToolDef.Hints.READ_ONLY, args -> searchStrings(ctx.program(args), args)));
 
 		registry.register(new ToolDef("get_type", "Get data type",
-			"Full definition of a data type in C-like syntax with field offsets and sizes. " +
-				"Accepts a full path ('/fixture/Packet') or a bare name ('Packet').",
+			"Shows a struct, union, enum, typedef or function type in C syntax with field " +
+				"offsets. A partial name lists the types it matches.",
 			Schema.object()
 					.program()
-					.string("name", "Type name or full category path.")
+					.string("name", "Type name, part of one, or a path like '/fixture/Packet'.")
+					.cursor()
 					.required("name")
 					.build(),
-			ToolDef.Hints.READ_ONLY,
-			args -> getType(ctx.program(args), args.requireString("name"))));
-
-		registry.register(new ToolDef("search_strings", "Search strings",
-			"Searches defined strings, returning address, value and the functions that " +
-				"reference each one. Paged.",
-			Match.args(Schema.object().program(), "the string value")
-					.integer("min_length", "Minimum string length (default 4).")
-					.paging(100)
-					.build(),
-			ToolDef.Hints.READ_ONLY, args -> searchStrings(ctx.program(args), args)));
+			ToolDef.Hints.READ_ONLY, args -> getType(ctx.program(args), args)));
 	}
 
 	// -------------------------------------------------------------------------------------------
 
-	private static ToolResult searchTypes(Program p, ToolArgs args) {
-		Predicate<String> match = Match.from(args);
-		String kind = args.string("kind", null);
-		String category = args.string("category", null);
+	private static ToolResult getType(Program p, ToolArgs args) {
+		String name = args.requireString("name");
+		DataTypeManager dtm = p.getDataTypeManager();
+		String n = name.trim().replaceFirst("^(struct|union|enum|typedef)\\s+", "");
+		Set<DataType> found = new LinkedHashSet<>();
+		if (n.startsWith("/")) {
+			DataType dt = dtm.getDataType(n);
+			if (dt != null) {
+				found.add(dt);
+			}
+		}
+		else {
+			List<DataType> exact = new ArrayList<>();
+			dtm.findDataTypes(n, exact);
+			found.addAll(exact);
+		}
+		if (found.isEmpty()) {
+			String part = n.toLowerCase(Locale.ROOT);
+			Iterator<DataType> it = dtm.getAllDataTypes();
+			while (it.hasNext()) {
+				DataType dt = it.next();
+				// Pointers and arrays only repeat the type they are made of.
+				if (dt instanceof BuiltInDataType || dt instanceof Pointer || dt instanceof Array) {
+					continue;
+				}
+				String in = part.contains("/") ? dt.getPathName() : dt.getName();
+				if (in.toLowerCase(Locale.ROOT).contains(part)) {
+					found.add(dt);
+				}
+			}
+		}
+		if (found.isEmpty()) {
+			throw new ToolException("No data type has '" + name + "' in its name.");
+		}
+		if (found.size() == 1) {
+			return definition(found.iterator().next(), args);
+		}
 		List<Map<String, Object>> rows = new ArrayList<>();
-		Iterator<DataType> it = p.getDataTypeManager().getAllDataTypes();
-		while (it.hasNext()) {
-			DataType dt = it.next();
-			if (dt instanceof BuiltInDataType) {
-				continue;
-			}
-			String k = kind(dt);
-			if (kind != null && !kind.equals(k)) {
-				continue;
-			}
-			if (category != null && !dt.getCategoryPath().getPath().startsWith(category)) {
-				continue;
-			}
-			if (!match.test(dt.getName()) && !match.test(dt.getPathName())) {
-				continue;
-			}
+		for (DataType dt : found) {
 			Map<String, Object> m = new LinkedHashMap<>();
-			m.put("name", dt.getName());
 			m.put("path", dt.getPathName());
-			m.put("kind", k);
+			m.put("kind", kind(dt));
 			m.put("size", dt.getLength());
 			rows.add(m);
 		}
@@ -114,56 +119,27 @@ public final class DataTools {
 		return ToolResult.json(Page.of("types", rows, args, Map.of()));
 	}
 
-	static String kind(DataType dt) {
-		if (dt instanceof Structure) {
-			return "struct";
+	/** One page of a definition: enums and structures can have thousands of lines. */
+	private static ToolResult definition(DataType dt, ToolArgs args) {
+		List<String> lines = define(dt).lines().toList();
+		int from = Page.decode(args.string("cursor", null));
+		if (from >= lines.size()) {
+			throw new ToolException("Cursor is past the end; start again without a cursor.");
 		}
-		if (dt instanceof Union) {
-			return "union";
-		}
-		if (dt instanceof Enum) {
-			return "enum";
-		}
-		if (dt instanceof TypeDef) {
-			return "typedef";
-		}
-		if (dt instanceof FunctionDefinition) {
-			return "function";
-		}
-		if (dt instanceof Pointer) {
-			return "pointer";
-		}
-		if (dt instanceof Array) {
-			return "array";
-		}
-		return "other";
+		int to = Math.min(lines.size(), from + DEFINITION_LINES);
+		String text = String.join("\n", lines.subList(from, to)) + "\n";
+		return ToolResult.text(to < lines.size() ? text + "// next_cursor: " + to + "\n" : text);
 	}
 
-	// -------------------------------------------------------------------------------------------
-
-	private static ToolResult getType(Program p, String name) {
-		DataTypeManager dtm = p.getDataTypeManager();
-		String n = name.trim().replaceFirst("^(struct|union|enum|typedef)\\s+", "");
-		DataType dt = null;
-		if (n.startsWith("/")) {
-			dt = dtm.getDataType(n);
-		}
-		if (dt == null) {
-			List<DataType> found = new ArrayList<>();
-			dtm.findDataTypes(n, found);
-			Set<DataType> unique = new LinkedHashSet<>(found);
-			if (unique.size() > 1) {
-				StringBuilder sb =
-					new StringBuilder("'" + name + "' matches several types; pass the full path:");
-				unique.forEach(d -> sb.append("\n  ").append(d.getPathName()));
-				throw new ToolException(sb.toString());
-			}
-			dt = unique.isEmpty() ? null : unique.iterator().next();
-		}
-		if (dt == null) {
-			throw new ToolException("No data type '" + name + "'. Use search_types to find it.");
-		}
-		return ToolResult.text(define(dt));
+	private static String kind(DataType dt) {
+		return switch (dt) {
+			case Structure s -> "struct";
+			case Union u -> "union";
+			case Enum e -> "enum";
+			case TypeDef t -> "typedef";
+			case FunctionDefinition f -> "function";
+			default -> "other";
+		};
 	}
 
 	/** C-like definition with offsets, readable by both people and models. */
@@ -243,35 +219,40 @@ public final class DataTools {
 
 	private static ToolResult searchStrings(Program p, ToolArgs args) {
 		Predicate<String> match = Match.from(args);
-		int minLength = args.integer("min_length", 4);
-		List<Map<String, Object>> rows = new ArrayList<>();
+		// Very short strings are mostly noise when listing everything.
+		int minLength = args.has(Match.QUERY) ? 1 : MIN_LISTED_LENGTH;
+		List<Data> found = new ArrayList<>();
 		DataIterator it = p.getListing().getDefinedData(true);
 		while (it.hasNext()) {
 			Data d = it.next();
-			if (!d.hasStringValue()) {
-				continue;
+			String value = d.hasStringValue() ? text(d) : null;
+			if (value != null && value.length() >= minLength && match.test(value)) {
+				found.add(d);
 			}
-			String value = StringDataInstance.getStringDataInstance(d).getStringValue();
-			if (value == null || value.length() < minLength || !match.test(value)) {
-				continue;
-			}
-			Map<String, Object> m = new LinkedHashMap<>();
-			m.put("address", Fmt.addr(d.getAddress()));
-			m.put("value", Fmt.clip(value, 300));
-			m.put("type", d.getDataType().getName());
-			Set<String> fns = new LinkedHashSet<>();
-			int refs = 0;
-			for (Reference r : p.getReferenceManager().getReferencesTo(d.getAddress())) {
-				refs++;
-				Function f = p.getFunctionManager().getFunctionContaining(r.getFromAddress());
-				if (f != null && fns.size() < MAX_STRING_REFS) {
-					fns.add(f.getName(true));
-				}
-			}
-			m.put("ref_count", refs);
-			m.put("referenced_by", fns);
-			rows.add(m);
 		}
-		return ToolResult.json(Page.of("strings", rows, args, Map.of()));
+		return ToolResult.json(Page.of("strings", found.size(), i -> stringRow(p, found.get(i)),
+			args, Map.of(), Page.DEFAULT_LIMIT));
+	}
+
+	private static String text(Data d) {
+		return StringDataInstance.getStringDataInstance(d).getStringValue();
+	}
+
+	private static Map<String, Object> stringRow(Program p, Data d) {
+		Map<String, Object> m = new LinkedHashMap<>();
+		m.put("address", Fmt.addr(d.getAddress()));
+		m.put("value", Fmt.clip(text(d), MAX_STRING_CHARS));
+		Set<String> fns = new LinkedHashSet<>();
+		int refs = 0;
+		for (Reference r : p.getReferenceManager().getReferencesTo(d.getAddress())) {
+			refs++;
+			Function f = p.getFunctionManager().getFunctionContaining(r.getFromAddress());
+			if (f != null && fns.size() < MAX_STRING_REFS) {
+				fns.add(f.getName(true));
+			}
+		}
+		m.put("ref_count", refs);
+		m.put("referenced_by", fns);
+		return m;
 	}
 }

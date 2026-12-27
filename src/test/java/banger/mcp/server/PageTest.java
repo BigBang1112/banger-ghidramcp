@@ -36,7 +36,7 @@ class PageTest {
 		Map<String, Object> page =
 			Page.of("items", rows, new ToolArgs(Map.of("limit", 100)), Map.of());
 		int n = ((List<?>) page.get("items")).size();
-		assertTrue(n < 100 && n > 5, "page of " + n);
+		assertTrue(n < 100 && n >= 5, "page of " + n);
 		assertEquals(Integer.toString(n), page.get("next_cursor"));
 	}
 

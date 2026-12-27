@@ -28,7 +28,7 @@ public final class Types {
 		}
 		catch (Exception e) {
 			throw new ToolException("Cannot parse data type '" + text + "': " + e.getMessage() +
-				". Use search_types to find the exact name, or define it with define_types.");
+				". Find its name with get_type, or define it with define_types in batch_annotate.");
 		}
 	}
 }

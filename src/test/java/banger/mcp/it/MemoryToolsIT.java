@@ -1,11 +1,10 @@
 package banger.mcp.it;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
@@ -16,7 +15,7 @@ import com.google.gson.JsonObject;
 
 import banger.mcp.server.ToolResult;
 
-/** read_memory, search_memory and get_vtable on both fixture flavors. */
+/** read_memory and search_memory on both fixture flavors. */
 class MemoryToolsIT {
 
 	private static final String BANNER = "BangerGhidraMCP fixture banner";
@@ -28,15 +27,6 @@ class MemoryToolsIT {
 
 	private static JsonObject obj(GhidraFixture.Session s, String tool, Map<String, Object> args) {
 		return s.json(tool, args).getAsJsonObject();
-	}
-
-	private static List<String> slotFunctions(JsonObject vtable) {
-		List<String> out = new ArrayList<>();
-		for (JsonElement e : vtable.getAsJsonArray("slots")) {
-			JsonElement f = e.getAsJsonObject().get("function");
-			out.add(f.isJsonNull() ? null : f.getAsString());
-		}
-		return out;
 	}
 
 	// -------------------------------------------------------------------------------------------
@@ -89,11 +79,11 @@ class MemoryToolsIT {
 	void searchPagesWithACursor() throws Exception {
 		GhidraFixture.Session s = session(GhidraFixture.Flavor.MSVC);
 		// A common byte pair: there are far more hits than one page.
-		JsonObject first = obj(s, "search_memory", Map.of("bytes", "00 00", "max_results", 3));
+		JsonObject first = obj(s, "search_memory", Map.of("bytes", "00 00", "limit", 3));
 		assertEquals(3, first.getAsJsonArray("matches").size());
 		String cursor = first.get("next_cursor").getAsString();
 		JsonObject second = obj(s, "search_memory",
-			Map.of("bytes", "00 00", "max_results", 3, "cursor", cursor));
+			Map.of("bytes", "00 00", "limit", 3, "cursor", cursor));
 		assertEquals(cursor, second.getAsJsonArray("matches")
 				.get(0)
 				.getAsJsonObject()
@@ -115,51 +105,19 @@ class MemoryToolsIT {
 		assertTrue(as.isError(), as.text());
 	}
 
-	// -------------------------------------------------------------------------------------------
-
+	/** The slots of a vtable are readable as pointers, given its symbol's address. */
 	@Test
-	void msvcVtableOfAClass() throws Exception {
+	void msvcVtableSlotsAsPointers() throws Exception {
 		GhidraFixture.Session s = session(GhidraFixture.Flavor.MSVC);
-		JsonObject r = obj(s, "get_vtable", Map.of("target", "fixture::Circle"));
-		System.out.println("msvc vtable: " + r);
-		JsonArray tables = r.getAsJsonArray("vtables");
-		assertEquals(1, tables.size(), "one vftable, listed once even if PDB and RTTI name it");
-		JsonObject vt = tables.get(0).getAsJsonObject();
-		assertEquals("msvc", vt.get("layout").getAsString());
-		List<String> fs = slotFunctions(vt);
-		assertEquals(3, fs.size(), fs.toString()); // destructor, area, kind
-		assertEquals("fixture::Circle::area", fs.get(1));
-		assertEquals("fixture::Circle::kind", fs.get(2));
-
-		// The same table by its address, and the slots read as pointers.
-		String address = vt.get("address").getAsString();
-		JsonObject byAddress = obj(s, "get_vtable", Map.of("target", address));
-		assertEquals(fs, slotFunctions(
-			byAddress.getAsJsonArray("vtables").get(0).getAsJsonObject()));
+		String address = null;
+		for (JsonElement e : obj(s, "search_symbols", Map.of("query", "fixture::Circle::.*vftable",
+			"mode", "regex", "types", "label")).getAsJsonArray("symbols")) {
+			address = e.getAsJsonObject().get("address").getAsString();
+		}
+		assertNotNull(address, "no vftable symbol for fixture::Circle");
 		String ptrs = s.call("read_memory",
 			Map.of("target", address, "as", "pointers", "length", 24));
-		System.out.println(ptrs);
 		assertTrue(ptrs.contains("fixture::Circle::area") && ptrs.contains("fixture::Circle::kind"),
 			ptrs);
-	}
-
-	@Test
-	void dwarfVtableOfAClass() throws Exception {
-		GhidraFixture.Session s = session(GhidraFixture.Flavor.DWARF);
-		JsonObject r = obj(s, "get_vtable", Map.of("target", "fixture::Circle"));
-		System.out.println("itanium vtable: " + r);
-		JsonObject vt = r.getAsJsonArray("vtables").get(0).getAsJsonObject();
-		assertEquals("itanium", vt.get("layout").getAsString());
-		assertEquals(0, vt.get("offset_to_top").getAsLong());
-		List<String> fs = slotFunctions(vt);
-		assertTrue(fs.contains("fixture::Circle::area") && fs.contains("fixture::Circle::kind"),
-			fs.toString());
-	}
-
-	@Test
-	void aClassWithoutVirtualsIsExplained() throws Exception {
-		GhidraFixture.Session s = session(GhidraFixture.Flavor.MSVC);
-		ToolResult r = s.callRaw("get_vtable", Map.of("target", "fixture"));
-		assertTrue(r.isError() && r.text().contains("no vtable symbol"), r.text());
 	}
 }

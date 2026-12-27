@@ -1,16 +1,12 @@
 package banger.mcp.tools;
 
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.Deque;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Predicate;
 
@@ -25,7 +21,6 @@ import banger.mcp.server.ToolDef;
 import banger.mcp.server.ToolException;
 import banger.mcp.server.ToolRegistry;
 import banger.mcp.server.ToolResult;
-import ghidra.program.database.sourcemap.SourceFile;
 import ghidra.program.model.address.Address;
 import ghidra.program.model.address.AddressSetView;
 import ghidra.program.model.listing.CommentType;
@@ -37,9 +32,7 @@ import ghidra.program.model.listing.Listing;
 import ghidra.program.model.listing.Parameter;
 import ghidra.program.model.listing.Program;
 import ghidra.program.model.listing.Variable;
-import ghidra.program.model.sourcemap.SourceFileManager;
 import ghidra.program.model.sourcemap.SourceMapEntry;
-import ghidra.program.model.sourcemap.SourceMapEntryIterator;
 import ghidra.program.model.symbol.RefType;
 import ghidra.program.model.symbol.Reference;
 import ghidra.program.model.symbol.ReferenceManager;
@@ -47,7 +40,7 @@ import ghidra.program.model.symbol.SourceType;
 import ghidra.program.model.symbol.Symbol;
 import ghidra.util.task.TaskMonitor;
 
-/** Function listing, details, decompilation, disassembly, references and call graphs. */
+/** Function listing, details, decompilation, disassembly and references. */
 public final class FunctionTools {
 
 	private static final int DEFAULT_DECOMPILE_LINES = 400;
@@ -73,114 +66,76 @@ public final class FunctionTools {
 
 	public static void register(ToolRegistry registry, GhidraContext ctx) {
 		registry.register(new ToolDef("list_functions", "List functions",
-			"Lists functions with qualified name, entry address, size and name source. Filter by " +
-				"name, namespace/class, size, or default (FUN_) names. Paged.",
+			"Lists functions with address, size and where the name comes from.",
 			Match.args(Schema.object().program(), "qualified function names")
 					.string("namespace",
-						"Only functions in this namespace or class (qualified, e.g. 'fixture::Circle'), including nested ones.")
-					.integer("min_size", "Minimum body size in bytes.")
-					.integer("max_size", "Maximum body size in bytes.")
-					.bool("default_names_only",
-						"Only functions still named FUN_... (unrecovered names).")
-					.bool("include_thunks", "Include thunks. Default true.")
-					.bool("include_external",
-						"Include external (imported) functions. Default false.")
-					.bool("include_signature", "Add each function's prototype. Default false.")
-					.choice("sort", "Order of results. Default address.", "address", "name", "size")
+						"Only this namespace or class, e.g. 'fixture::Circle', with nested ones.")
+					.integer("min_size", "In bytes.")
+					.integer("max_size", "In bytes.")
+					.bool("default_names_only", "Only unnamed (FUN_...) functions.")
+					.bool("include_thunks", "Default true.")
+					.bool("include_external", "Include imported functions. Default false.")
+					.bool("include_signature", "Add prototypes. Default false.")
+					.choice("sort", "Default address.", "address", "name", "size")
 					.paging(100)
 					.build(),
 			ToolDef.Hints.READ_ONLY, args -> listFunctions(ctx.program(args), args)));
 
 		registry.register(new ToolDef("get_function", "Get function",
-			"Details of one function in a binary: signature, calling convention, parameters and " +
-				"locals with storage, thunk target, tags, comment, source file:line (when line " +
-				"info exists), and its callers and callees. Pair it with decompile to work out " +
-				"what a function does. Several functions at once with 'targets'; 'brief' keeps " +
-				"only name, signature, size, callers and callees.",
+			"Signature, parameters and locals with storage, comment, source file:line, callers " +
+				"and callees of a function.",
 			Schema.object()
 					.program()
-					.targets("Function to describe (or any address inside it)", MAX_BATCH)
+					.targets("Function, or an address inside it", MAX_BATCH)
 					.bool("brief",
 						"Only name, signature, size, callers and callees. Default false.")
-					.integer("max_related", "Callers and callees listed (each still counted in " +
-						"full): default " + RELATED_LIMIT + ", 0-" + MAX_RELATED + ".")
+					.integer("max_related", "Callers and callees listed (default " + RELATED_LIMIT +
+						", max " + MAX_RELATED + ").")
 					.build(),
 			ToolDef.Hints.READ_ONLY, args -> getFunctions(ctx.program(args), args)));
 
 		registry.register(new ToolDef("decompile", "Decompile",
 			"Decompiles a function of a binary to C pseudocode with Ghidra's decompiler. The " +
 				"tool for any decompilation, reverse engineering or 'what does this function " +
-				"do' question. Takes a function name or an address; current_location gives the " +
-				"function the user is looking at. Results are cached until the program changes. " +
-				"Long output is split into pages of lines; pass next_cursor back as 'cursor'. " +
-				"Set with_addresses to prefix each line with the lowest address it maps to. " +
-				"'targets' decompiles several functions in one call (the first max_lines of " +
-				"each; cursor then does not apply), for example to skim or compare many.",
+				"do' question. With 'targets', shows the first max_lines of each function.",
 			Schema.object()
 					.program()
-					.targets("Function to decompile (or any address inside it)", MAX_BATCH)
-					.bool("with_addresses", "Prefix lines with their address. Default false.")
+					.targets("Function, or an address inside it", MAX_BATCH)
+					.bool("with_addresses", "Default false.")
 					.integer("max_lines",
-						"Lines per page (default " + DEFAULT_DECOMPILE_LINES + "; with targets, " +
-							"lines per function, default " + BATCH_DECOMPILE_LINES + ").")
-					.string("cursor", "next_cursor from a previous call.")
-					.integer("timeout_seconds", "Decompiler timeout per function (default 60; " +
-						"with targets " + BATCH_TIMEOUT_SECONDS + ").")
+						"Lines per page (default " + DEFAULT_DECOMPILE_LINES +
+							"), or per function " +
+							"with targets (default " + BATCH_DECOMPILE_LINES + ").")
+					.cursor()
+					.integer("timeout_seconds", "Per function (default 60, with targets " +
+						BATCH_TIMEOUT_SECONDS + ").")
 					.build(),
 			ToolDef.Hints.READ_ONLY, args -> decompile(ctx, ctx.program(args), args)));
 
 		registry.register(new ToolDef("disassemble", "Disassemble",
-			"Disassembly (assembly / machine code instructions) of a binary, with labels, " +
-				"comments and resolved names. If target is a function, lists its body; otherwise " +
-				"lists 'count' instructions from the address. Paged by cursor. For readable " +
-				"logic, decompile is usually better.",
+			"Disassembly (assembly instructions) of a binary with labels, comments and names: a " +
+				"function's body, or 'count' instructions from an address.",
 			Schema.object()
 					.program()
-					.target("Function or address to disassemble")
+					.target("Function or address")
 					.integer("count",
 						"Instructions per page (default " + DEFAULT_INSTRUCTIONS + ", max " +
 							MAX_INSTRUCTIONS + ").")
-					.bool("include_bytes", "Show instruction bytes. Default false.")
-					.string("cursor", "next_cursor from a previous call.")
+					.bool("include_bytes", "Default false.")
+					.cursor()
 					.build(),
 			ToolDef.Hints.READ_ONLY, args -> disassemble(ctx.program(args), args)));
 
 		registry.register(new ToolDef("xrefs", "Cross references",
-			"References to and/or from a target. For a function, 'to' means callers and other " +
-				"references to its entry; 'from' means everything its body references (calls, " +
-				"data, strings), excluding jumps within the function. Paged.",
+			"References to a function, data or address (callers, uses), or from it (for a " +
+				"function, the calls, data and strings its body uses).",
 			Schema.object()
 					.program()
 					.target("Function, data or address")
-					.choice("direction", "Which references. Default to.", "to", "from", "both")
+					.choice("direction", "Default to.", "to", "from", "both")
 					.paging(100)
 					.build(),
 			ToolDef.Hints.READ_ONLY, args -> xrefs(ctx.program(args), args)));
-
-		registry.register(new ToolDef("call_graph", "Call graph",
-			"Callers and/or callees of a function, breadth-first to a depth, as nodes and edges.",
-			Schema.object()
-					.program()
-					.target("Root function")
-					.choice("direction", "Default callees.", "callees", "callers", "both")
-					.integer("depth", "Levels to expand (default 2, max 6).")
-					.integer("max_nodes", "Stop after this many nodes (default 150, max 1000).")
-					.build(),
-			ToolDef.Hints.READ_ONLY, args -> callGraph(ctx.program(args), args)));
-
-		registry.register(new ToolDef("source_lines", "Source lines",
-			"Maps between addresses and source file:line using debug line info (DWARF or PDB). " +
-				"Pass 'target' (function or address) for its lines; or 'file' (+ 'line', optional " +
-				"'line_end') for the addresses of those lines; or nothing to list source files.",
-			Schema.object()
-					.program()
-					.string("target", "Function or address to map to source lines.")
-					.string("file", "Source file path or a suffix of it, e.g. 'fixture.cpp'.")
-					.integer("line", "Line number in 'file'.")
-					.integer("line_end", "Last line of a range (default: same as 'line').")
-					.paging(200)
-					.build(),
-			ToolDef.Hints.READ_ONLY, args -> sourceLines(ctx.program(args), args)));
 	}
 
 	// -------------------------------------------------------------------------------------------
@@ -689,192 +644,5 @@ public final class FunctionTools {
 		}
 		m.put("type", r.getReferenceType().getName());
 		return m;
-	}
-
-	// -------------------------------------------------------------------------------------------
-	// call_graph
-
-	private static ToolResult callGraph(Program p, ToolArgs args) {
-		Function root = Targets.resolveFunction(p, args.requireString("target"));
-		String direction = args.string("direction", "callees");
-		int depth = Math.clamp(args.integer("depth", 2), 1, 6);
-		int maxNodes = Math.clamp(args.integer("max_nodes", 150), 1, 1000);
-		boolean down = direction.equals("callees") || direction.equals("both");
-		boolean up = direction.equals("callers") || direction.equals("both");
-		if (!down && !up) {
-			throw new ToolException("direction must be callees, callers or both.");
-		}
-
-		Map<Function, Integer> level = new LinkedHashMap<>();
-		Set<List<String>> edges = new LinkedHashSet<>();
-		Deque<Function> queue = new ArrayDeque<>();
-		level.put(root, 0);
-		queue.add(root);
-		boolean truncated = false;
-		while (!queue.isEmpty()) {
-			Function f = queue.poll();
-			int d = level.get(f);
-			if (d >= depth) {
-				continue;
-			}
-			List<Function[]> pairs = new ArrayList<>();
-			if (down) {
-				sorted(f.getCalledFunctions(TaskMonitor.DUMMY))
-						.forEach(c -> pairs.add(new Function[] { f, c, c }));
-			}
-			if (up) {
-				sorted(f.getCallingFunctions(TaskMonitor.DUMMY))
-						.forEach(c -> pairs.add(new Function[] { c, f, c }));
-			}
-			for (Function[] pr : pairs) {
-				Function next = pr[2];
-				if (!level.containsKey(next)) {
-					if (level.size() >= maxNodes) {
-						truncated = true;
-						continue;
-					}
-					level.put(next, d + 1);
-					queue.add(next);
-				}
-				edges.add(List.of(Fmt.qualified(pr[0]), Fmt.qualified(pr[1])));
-			}
-		}
-		List<Map<String, Object>> nodes = new ArrayList<>();
-		level.forEach((fn, d) -> {
-			Map<String, Object> n = Fmt.funcRef(fn);
-			n.put("depth", d);
-			if (fn.isExternal()) {
-				n.put("external", true);
-			}
-			nodes.add(n);
-		});
-		Map<String, Object> out = new LinkedHashMap<>();
-		out.put("root", Fmt.qualified(root));
-		out.put("direction", direction);
-		out.put("nodes", nodes);
-		out.put("edges", edges);
-		out.put("truncated", truncated);
-		return ToolResult.json(out);
-	}
-
-	private static List<Function> sorted(Set<Function> fs) {
-		List<Function> l = new ArrayList<>(fs);
-		l.sort(Comparator.comparing(Function::getEntryPoint));
-		return l;
-	}
-
-	// -------------------------------------------------------------------------------------------
-	// source_lines
-
-	private static ToolResult sourceLines(Program p, ToolArgs args) {
-		SourceFileManager sfm = p.getSourceFileManager();
-		String target = args.string("target", null);
-		String file = args.string("file", null);
-
-		if (target != null && !target.isBlank()) {
-			return linesForTarget(p, sfm, target, args);
-		}
-		if (file != null && !file.isBlank()) {
-			return addressesForLines(p, sfm, file, args);
-		}
-		List<Map<String, Object>> rows = new ArrayList<>();
-		for (SourceFile sf : sfm.getMappedSourceFiles()) {
-			Map<String, Object> m = new LinkedHashMap<>();
-			m.put("path", sf.getPath());
-			m.put("entries", sfm.getSourceMapEntries(sf).size());
-			rows.add(m);
-		}
-		rows.sort(Comparator.comparing(r -> (String) r.get("path")));
-		if (rows.isEmpty()) {
-			return ToolResult.text("No source-line information in " + p.getName() +
-				" (no DWARF/PDB line tables were applied).");
-		}
-		return ToolResult.json(Page.of("source_files", rows, args, Map.of(), 200));
-	}
-
-	private static ToolResult linesForTarget(Program p, SourceFileManager sfm, String target,
-			ToolArgs args) {
-		Function f = null;
-		try {
-			f = Targets.resolveFunction(p, target);
-		}
-		catch (ToolException e) {
-			// not a function: treat as a plain address below
-		}
-		List<Map<String, Object>> rows = new ArrayList<>();
-		if (f != null && !f.isExternal()) {
-			AddressSetView body = f.getBody();
-			// line -> first address, per file
-			Map<String, TreeMap<Integer, Address>> byFile = new TreeMap<>();
-			SourceMapEntryIterator it = sfm.getSourceMapEntryIterator(body.getMinAddress(), true);
-			while (it.hasNext()) {
-				SourceMapEntry e = it.next();
-				if (e.getBaseAddress().compareTo(body.getMaxAddress()) > 0) {
-					break;
-				}
-				if (!body.contains(e.getBaseAddress())) {
-					continue;
-				}
-				byFile.computeIfAbsent(e.getSourceFile().getPath(), k -> new TreeMap<>())
-						.merge(e.getLineNumber(), e.getBaseAddress(),
-							(a, b) -> a.compareTo(b) <= 0 ? a : b);
-			}
-			byFile.forEach((path, lines) -> lines.forEach((line, a) -> {
-				Map<String, Object> m = new LinkedHashMap<>();
-				m.put("file", path);
-				m.put("line", line);
-				m.put("address", Fmt.addr(a));
-				rows.add(m);
-			}));
-			Map<String, Object> extras = new LinkedHashMap<>();
-			extras.put("function", Fmt.qualified(f));
-			return ToolResult.json(Page.of("lines", rows, args, extras, 200));
-		}
-		Address a = Targets.resolveAddress(p, target);
-		for (SourceMapEntry e : sfm.getSourceMapEntries(a)) {
-			Map<String, Object> m = new LinkedHashMap<>();
-			m.put("file", e.getSourceFile().getPath());
-			m.put("line", e.getLineNumber());
-			m.put("address", Fmt.addr(e.getBaseAddress()));
-			m.put("length", e.getLength());
-			rows.add(m);
-		}
-		return ToolResult.json(Page.of("lines", rows, args, Map.of("address", Fmt.addr(a)), 200));
-	}
-
-	private static ToolResult addressesForLines(Program p, SourceFileManager sfm, String file,
-			ToolArgs args) {
-		String needle = file.replace('\\', '/').toLowerCase(Locale.ROOT);
-		List<SourceFile> files = sfm.getMappedSourceFiles()
-				.stream()
-				.filter(
-					sf -> sf.getPath().replace('\\', '/').toLowerCase(Locale.ROOT).endsWith(needle))
-				.toList();
-		if (files.isEmpty()) {
-			throw new ToolException("No mapped source file ends with '" + file +
-				"'. Call source_lines without arguments to list them.");
-		}
-		int line = args.integer("line", -1);
-		int lineEnd = args.integer("line_end", line);
-		List<Map<String, Object>> rows = new ArrayList<>();
-		for (SourceFile sf : files) {
-			List<SourceMapEntry> entries = line < 0 ? sfm.getSourceMapEntries(sf)
-					: sfm.getSourceMapEntries(sf, line, Math.max(line, lineEnd));
-			for (SourceMapEntry e : entries) {
-				Map<String, Object> m = new LinkedHashMap<>();
-				m.put("file", sf.getPath());
-				m.put("line", e.getLineNumber());
-				m.put("address", Fmt.addr(e.getBaseAddress()));
-				m.put("length", e.getLength());
-				Function fn = p.getFunctionManager().getFunctionContaining(e.getBaseAddress());
-				if (fn != null) {
-					m.put("function", Fmt.qualified(fn));
-				}
-				rows.add(m);
-			}
-		}
-		rows.sort(Comparator.comparing((Map<String, Object> r) -> (String) r.get("file"))
-				.thenComparing(r -> (Integer) r.get("line")));
-		return ToolResult.json(Page.of("lines", rows, args, Map.of(), 200));
 	}
 }

@@ -26,7 +26,6 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 import banger.mcp.BangerMcp;
-import banger.mcp.ToolProfile;
 import banger.mcp.ghidra.Fmt;
 import banger.mcp.ghidra.GhidraContext;
 import banger.mcp.ghidra.GhidraEnv;
@@ -115,7 +114,7 @@ class ProjectSwitchIT {
 		env = new SwitchingEnv();
 		env.project = a.getProject();
 		ctx = new GhidraContext(env);
-		registry = BangerMcp.tools(ctx, ToolProfile.FULL);
+		registry = BangerMcp.tools(ctx);
 	}
 
 	@AfterEach
@@ -124,7 +123,7 @@ class ProjectSwitchIT {
 	}
 
 	private ToolResult call(String tool, Map<String, Object> args) {
-		return registry.invoke(registry.find(tool), args);
+		return GhidraFixture.invoke(registry, tool, args);
 	}
 
 	private VtSessions sessions() {
@@ -198,7 +197,6 @@ class ProjectSwitchIT {
 
 	@Test
 	void batchKeepsTheOriginalProgramWhenAProjectSwitchesDuringAnEdit() {
-		registry = BangerMcp.tools(ctx, ToolProfile.CORE);
 		Program source = ctx.programs().resolve("/same.exe");
 		String target = Fmt.addr(source.getMinAddress());
 		String projectId = ctx.programs().projectScope().id();
@@ -233,8 +231,7 @@ class ProjectSwitchIT {
 	}
 
 	@Test
-	void coreBatchRejectsAnAdvancedListingEdit() {
-		registry = BangerMcp.tools(ctx, ToolProfile.CORE);
+	void batchRejectsAnUnsupportedEdit() {
 		ToolResult result = call("batch_annotate", Map.of("program", "/same.exe", "operations",
 			List.of(Map.of("tool", "set_bookmark", "args", Map.of()))));
 		assertTrue(result.isError() && result.text().contains("cannot be used in batch_annotate"),

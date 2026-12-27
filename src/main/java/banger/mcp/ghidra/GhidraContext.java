@@ -55,6 +55,11 @@ public final class GhidraContext implements AutoCloseable {
 		return (T) extensions.computeIfAbsent(type, k -> create.get());
 	}
 
+	/** The service if something already created it, else null. */
+	public synchronized <T extends AutoCloseable> T existingService(Class<T> type) {
+		return type.cast(extensions.get(type));
+	}
+
 	/** The program named by the standard {@code program} argument. */
 	public Program program(ToolArgs args) {
 		return programs.resolve(args.string("program", null),

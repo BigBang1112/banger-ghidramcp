@@ -1,7 +1,5 @@
 package banger.mcp.tools;
 
-import java.util.Map;
-
 import banger.mcp.ghidra.GhidraContext;
 import banger.mcp.server.ToolArgs;
 import banger.mcp.server.ToolDef;
@@ -14,10 +12,5 @@ record ProgramEdit(String name, ToolDef.Hints hints, Handler handler) {
 	@FunctionalInterface
 	interface Handler {
 		ToolResult apply(GhidraContext ctx, Program program, ToolArgs args);
-	}
-
-	ToolDef tool(GhidraContext ctx, String title, String description, Map<String, Object> schema) {
-		return new ToolDef(name, title, description, schema, hints,
-			args -> handler.apply(ctx, ctx.program(args), args));
 	}
 }

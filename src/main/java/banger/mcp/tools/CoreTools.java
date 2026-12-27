@@ -11,17 +11,14 @@ import java.util.Set;
 
 import banger.mcp.ghidra.Fmt;
 import banger.mcp.ghidra.GhidraContext;
-import banger.mcp.ghidra.Jobs;
 import banger.mcp.ghidra.ProgramResolver.ProjectScope;
 import banger.mcp.server.Page;
 import banger.mcp.server.Schema;
-import banger.mcp.server.ServerInfo;
 import banger.mcp.server.ToolArgs;
 import banger.mcp.server.ToolDef;
 import banger.mcp.server.ToolException;
 import banger.mcp.server.ToolRegistry;
 import banger.mcp.server.ToolResult;
-import ghidra.framework.Application;
 import ghidra.framework.model.DomainFile;
 import ghidra.framework.model.DomainFolder;
 import ghidra.framework.model.Project;
@@ -33,97 +30,41 @@ import ghidra.program.model.sourcemap.SourceFileManager;
 import ghidra.program.model.symbol.SourceType;
 import ghidra.program.util.GhidraProgramUtilities;
 
-/** Server health, program inventory and the "how good are the symbols" report. */
+/** Program inventory, headless shutdown and the symbol quality figures VT preflight reports. */
 public final class CoreTools {
 
 	private CoreTools() {
 	}
 
 	public static void register(ToolRegistry registry, GhidraContext ctx) {
-		registry.register(new ToolDef("ping", "Ping",
-			"Checks that the Ghidra MCP server is reachable. Returns the extension and Ghidra " +
-				"versions, the active project name, and the background jobs still running.",
-			Schema.empty(), ToolDef.Hints.READ_ONLY, args -> ping(ctx)));
-
-		registry.register(new ToolDef("shutdown", "Shut down headless server",
-			"Stops a headless server (started with the BangerMcpServe.java script) after this " +
-				"reply. Unsaved changes are lost; call save_program or vt_save_session first. Not " +
-				"available in the Ghidra GUI.",
-			Schema.empty(), ToolDef.Hints.SERVER_CONTROL, args -> {
-				if (!ctx.env().requestShutdown()) {
-					throw new ToolException(
-						"shutdown only works for headless servers; in Ghidra use " +
-							"Tools > BangerMCP or disable the plugin.");
-				}
-				return ToolResult.json(Map.of("stopping", true));
-			}));
+		if (!ctx.env().hasUserInterface()) {
+			registry.register(new ToolDef("shutdown", "Shut down headless server",
+				"Stops this server. Unsaved changes are lost; call save_program, or " +
+					"vt_save_session through version_tracking, first.",
+				Schema.empty(), ToolDef.Hints.SERVER_CONTROL, args -> {
+					if (!ctx.env().requestShutdown()) {
+						throw new ToolException(
+							"This server cannot be stopped by a client. Stop it " +
+								"where it was started.");
+					}
+					return ToolResult.json(Map.of("stopping", true));
+				}));
+		}
 
 		registry.register(new ToolDef("list_programs", "List programs",
-			"Lists the programs (binaries: executables, libraries, firmware) in the user's " +
-				"Ghidra project, including ones that are not open. A good first call for any " +
-				"decompilation or reverse engineering task: they are already loaded, so no file " +
-				"path is needed. Each entry has the project path (use it as the 'program' " +
-				"argument of other tools), whether it is open, and its language and compiler. " +
-				"Use project_id as expected_project on follow-up calls. active_program is the " +
-				"current GUI program's path, or null. Paged.",
+			"Lists the programs (binaries) in the user's Ghidra project, open or not, with the " +
+				"active one. Call it first for any decompilation or reverse engineering task.",
 			Match.args(Schema.object(), "the project path")
-					.bool("open_only", "Only list programs that are open. Default false.")
+					.bool("open_only", "Default false.")
 					.paging(100)
 					.build(),
 			ToolDef.Hints.READ_ONLY, args -> listPrograms(ctx, args)));
 
 		registry.register(new ToolDef("program_info", "Program info",
-			"Summary of one program: format, language, compiler, image base, hashes, memory " +
-				"blocks, analysis state, and whether debug info (PDB or DWARF) was applied. " +
-				"Call symbol_coverage to judge symbol quality in detail.",
+			"Format, language, compiler, hashes, memory blocks, debug info (PDB or DWARF), and " +
+				"how much of the program is named (symbolized, partial or stripped).",
 			Schema.object().program().build(),
 			ToolDef.Hints.READ_ONLY, args -> programInfo(ctx.program(args))));
-
-		registry.register(new ToolDef("open_program", "Open program",
-			"Opens a program from the project for use by other tools without opening it in a " +
-				"Ghidra window. Other tools open programs on demand anyway; use this to check a " +
-				"path or to keep a program loaded.",
-			Schema.object()
-					.string("path", "Project path or file name, from list_programs.")
-					.required("path")
-					.build(),
-			ToolDef.Hints.READ_ONLY, args -> {
-				Program p = ctx.programs().resolve(args.requireString("path"));
-				return programInfo(p);
-			}));
-
-		registry.register(new ToolDef("symbol_coverage", "Symbol coverage",
-			"Measures how well a program is symbolized: how many functions have real names " +
-				"(by source: imported from PDB/DWARF/exports, analysis, user) versus default " +
-				"FUN_ names, how many have signatures and source-line info, and gives a verdict " +
-				"(symbolized / partial / stripped). Use it first to decide how far to trust names.",
-			Schema.object().program().build(),
-			ToolDef.Hints.READ_ONLY, args -> ToolResult.json(coverage(ctx.program(args)))));
-	}
-
-	private static ToolResult ping(GhidraContext ctx) {
-		ProjectScope scope = ctx.programs().projectScope();
-		Project project = scope.project();
-		Map<String, Object> out = new LinkedHashMap<>();
-		out.put("server", ServerInfo.NAME);
-		out.put("extension_version", ServerInfo.extensionVersion());
-		out.put("ghidra_version", Application.getApplicationVersion());
-		out.put("project", project == null ? null : project.getName());
-		out.put("project_id", scope.id());
-		// So a client that hears nothing for a while can see the server is busy, not hung.
-		List<Map<String, Object>> running = new ArrayList<>();
-		for (Jobs.Job j : ctx.jobs().list()) {
-			if (j.isRunning()) {
-				Map<String, Object> d = new LinkedHashMap<>();
-				d.put("job_id", j.id());
-				d.put("name", j.name());
-				d.put("activity", j.activity());
-				d.put("elapsed_seconds", j.elapsedSeconds());
-				running.add(d);
-			}
-		}
-		out.put("running_jobs", running);
-		return ToolResult.json(out);
 	}
 
 	private static ToolResult listPrograms(GhidraContext ctx, ToolArgs args) {
@@ -206,6 +147,7 @@ public final class CoreTools {
 		out.put("functions", p.getFunctionManager().getFunctionCount() - external);
 		out.put("external_functions", external);
 		out.put("symbols", p.getSymbolTable().getNumSymbols());
+		out.putAll(naming(p));
 
 		List<Map<String, Object>> blocks = new ArrayList<>();
 		for (MemoryBlock b : p.getMemory().getBlocks()) {
@@ -249,7 +191,52 @@ public final class CoreTools {
 		return m;
 	}
 
-	/** Symbol quality figures for one program (also used by version tracking preflight). */
+	/**
+	 * Where a function's name comes from. A thunk's name is derived from its target (source
+	 * "default"), so the target's name is what counts; imports are named by the import table.
+	 */
+	private static SourceType nameSource(Function f) {
+		Function target = f.isThunk() ? f.getThunkedFunction(true) : null;
+		if (target == null) {
+			return f.getSymbol().getSource();
+		}
+		SourceType source = target.getSymbol().getSource();
+		return target.isExternal() && source == SourceType.DEFAULT ? SourceType.IMPORTED : source;
+	}
+
+	private static String verdict(double namedRatio, boolean hasDebug) {
+		if (namedRatio >= 0.8 && hasDebug) {
+			return "symbolized";
+		}
+		return namedRatio >= 0.3 || hasDebug ? "partial" : "stripped";
+	}
+
+	private static double round(double ratio) {
+		return Math.round(ratio * 1000) / 1000.0;
+	}
+
+	/** The verdict of {@link #coverage} without its slower signature and source-line counts. */
+	private static Map<String, Object> naming(Program p) {
+		int total = 0, named = 0;
+		for (Function f : p.getFunctionManager().getFunctions(true)) {
+			if (!isLinkerStub(p, f)) {
+				total++;
+				if (nameSource(f) != SourceType.DEFAULT) {
+					named++;
+				}
+			}
+		}
+		double ratio = total == 0 ? 0 : (double) named / total;
+		Map<String, Object> debug = debugInfo(p);
+		Map<String, Object> m = new LinkedHashMap<>();
+		m.put("named_functions", named);
+		m.put("named_ratio", round(ratio));
+		m.put("verdict", verdict(ratio, (Boolean) debug.get("pdb_loaded") ||
+			(Boolean) debug.get("dwarf_loaded")));
+		return m;
+	}
+
+	/** Symbol quality figures for one program, for version tracking preflight. */
 	public static Map<String, Object> coverage(Program p) {
 		SourceFileManager sfm = p.getSourceFileManager();
 		Map<SourceType, Integer> bySource = new EnumMap<>(SourceType.class);
@@ -263,19 +250,10 @@ public final class CoreTools {
 				continue;
 			}
 			total++;
-			// A thunk's name is derived from its target (source "default"), so the target's
-			// name is what counts; imports are named by the import table.
-			SourceType source = f.getSymbol().getSource();
 			if (f.isThunk()) {
 				thunks++;
-				Function target = f.getThunkedFunction(true);
-				if (target != null) {
-					source =
-						target.isExternal() && target.getSymbol().getSource() == SourceType.DEFAULT
-								? SourceType.IMPORTED
-								: target.getSymbol().getSource();
-				}
 			}
+			SourceType source = nameSource(f);
 			bySource.merge(source, 1, Integer::sum);
 			if (source == SourceType.DEFAULT && unnamed.size() < 10) {
 				Map<String, Object> u = Fmt.funcRef(f);
@@ -296,17 +274,7 @@ public final class CoreTools {
 		boolean hasDebug = (Boolean) debug.get("pdb_loaded") || (Boolean) debug.get("dwarf_loaded");
 		double namedRatio = total == 0 ? 0 : (double) named / total;
 
-		String verdict;
 		List<String> notes = new ArrayList<>();
-		if (namedRatio >= 0.8 && hasDebug) {
-			verdict = "symbolized";
-		}
-		else if (namedRatio >= 0.3 || hasDebug) {
-			verdict = "partial";
-		}
-		else {
-			verdict = "stripped";
-		}
 		if (!hasDebug) {
 			notes.add(
 				"No PDB or DWARF was applied; names come from exports, symbol tables or analysis only.");
@@ -315,7 +283,7 @@ public final class CoreTools {
 			notes.add("The program has not been auto-analyzed; function counts are incomplete.");
 		}
 		if (withLines == 0 && hasDebug) {
-			notes.add("No source-line mapping is present; source_lines will return nothing.");
+			notes.add("No source-line mapping is present.");
 		}
 
 		Map<String, Object> sources = new LinkedHashMap<>();
@@ -324,10 +292,10 @@ public final class CoreTools {
 		}
 		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("program", p.getName());
-		out.put("verdict", verdict);
+		out.put("verdict", verdict(namedRatio, hasDebug));
 		out.put("functions", total);
 		out.put("named_functions", named);
-		out.put("named_ratio", Math.round(namedRatio * 1000) / 1000.0);
+		out.put("named_ratio", round(namedRatio));
 		out.put("names_from_debug_or_exports", fromDebugOrExports);
 		out.put("names_by_source", sources);
 		out.put("thunks", thunks);

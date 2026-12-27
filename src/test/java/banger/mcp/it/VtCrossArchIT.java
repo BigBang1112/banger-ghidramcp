@@ -241,8 +241,9 @@ class VtCrossArchIT {
 		assertEquals("32 -> 16", byName.get("PortOuter").get("size").getAsString(), r.toString());
 		String moved = byName.get("PortOuter").get("fields_moved").toString();
 		assertTrue(moved.contains("inner 0x8 -> 0x4") && moved.contains("link 0x18 -> 0xc"), moved);
-		String type = s.call("get_type", Map.of("program", X86, "name", "PortMe"));
-		assertTrue(type.contains("0x0004") && type.contains(" n"), type);
+		Program x86 = s.context.programs().resolve(X86);
+		assertEquals("n",
+			GhidraFixture.structure(x86, "PortMe").getComponentAt(4).getFieldName());
 
 		// Types the destination already has (from its PDB) are kept; a dry run touches nothing.
 		JsonObject kept =

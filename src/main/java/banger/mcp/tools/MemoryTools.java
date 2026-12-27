@@ -12,6 +12,7 @@ import java.util.Map;
 import banger.mcp.ghidra.Fmt;
 import banger.mcp.ghidra.GhidraContext;
 import banger.mcp.ghidra.Targets;
+import banger.mcp.server.Page;
 import banger.mcp.server.Schema;
 import banger.mcp.server.ToolArgs;
 import banger.mcp.server.ToolDef;
@@ -29,74 +30,47 @@ import ghidra.program.model.listing.Program;
 import ghidra.program.model.mem.Memory;
 import ghidra.program.model.mem.MemoryAccessException;
 import ghidra.program.model.mem.MemoryBlock;
-import ghidra.program.model.symbol.Namespace;
 import ghidra.program.model.symbol.Symbol;
-import ghidra.program.model.symbol.SymbolTable;
-import ghidra.program.model.symbol.SymbolType;
 import ghidra.util.DataConverter;
 import ghidra.util.task.TaskMonitor;
 
-/** Raw memory: reading bytes and values, searching byte patterns and text, and vtables. */
+/** Raw memory: reading bytes and values, searching byte patterns and text. */
 public final class MemoryTools {
 
 	private static final int DEFAULT_READ = 256;
 	private static final int MAX_READ = 4096;
-	private static final int DEFAULT_HITS = 100;
-	private static final int MAX_HITS = 1000;
+	private static final int DEFAULT_HITS = 50;
 	private static final int MAX_LABELS = 50;
-	private static final int MAX_SLOTS_SHOWN = 512;
 
 	private MemoryTools() {
 	}
 
 	public static void register(ToolRegistry registry, GhidraContext ctx) {
 		registry.register(new ToolDef("read_memory", "Read memory",
-			"Reads bytes at an address: a hex dump with ASCII, or values of one size (u8..u64, " +
-				"in the program's byte order), or 'pointers', which names what each pointer " +
-				"points at (function tables, vtables, string tables). Stops at the end of the " +
-				"memory block; pass next_cursor back as 'cursor' to read on.",
+			"Reads raw bytes, e.g. a table or constant: hex dump, integers, or 'pointers', which " +
+				"names what each one points at (vtables, function tables).",
 			Schema.object()
 					.program()
-					.target("Address or symbol to read from")
+					.target("Where to read")
 					.integer("length",
-						"Bytes to read (default " + DEFAULT_READ + ", max " + MAX_READ + ").")
-					.choice("as", "How to show the bytes. Default hex.", "hex", "u8", "u16",
-						"u32", "u64", "pointers")
-					.string("cursor", "next_cursor from a previous call.")
+						"Bytes (default " + DEFAULT_READ + ", max " + MAX_READ + ").")
+					.choice("as", "Default hex.", "hex", "u8", "u16", "u32", "u64", "pointers")
+					.cursor()
 					.build(),
 			ToolDef.Hints.READ_ONLY, args -> readMemory(ctx.program(args), args)));
 
 		registry.register(new ToolDef("search_memory", "Search memory",
-			"Finds a byte pattern or a text in initialized memory, e.g. a magic constant, an " +
-				"instruction sequence or a string that is not defined as data. Pass either " +
-				"'bytes' (hex, '??' matches any byte: '48 8b ?? 24') or 'text'. Each hit shows " +
-				"the block, the function or data it is in, and how often that is referenced.",
+			"Finds a byte pattern, or text that is not defined as a string, in initialized " +
+				"memory. Pass 'bytes' or 'text'.",
 			Schema.object()
 					.program()
-					.string("bytes", "Hex byte pattern; spaces optional; '??' is a wildcard byte.")
-					.string("text", "Text to find, encoded as 'encoding'.")
-					.choice("encoding", "Encoding of 'text'. Default utf8 (which covers ASCII).",
-						"utf8", "utf16")
-					.string("block",
-						"Only search this memory block, e.g. '.rdata' (see program_info).")
-					.integer("max_results",
-						"Hits per page (default " + DEFAULT_HITS + ", max " + MAX_HITS + ").")
-					.string("cursor", "next_cursor from a previous call.")
+					.string("bytes", "Hex bytes, '??' matches any: '48 8b ?? 24'.")
+					.string("text", "Text to find.")
+					.choice("encoding", "Of 'text'. Default utf8.", "utf8", "utf16")
+					.string("block", "Only this memory block, e.g. '.rdata'.")
+					.paging(DEFAULT_HITS)
 					.build(),
 			ToolDef.Hints.READ_ONLY, args -> searchMemory(ctx.program(args), args)));
-
-		registry.register(new ToolDef("get_vtable", "Get vtable",
-			"The virtual function table(s) of a C++ class: each slot's index, offset and the " +
-				"function it points at, with pure virtual slots marked. Pass a class " +
-				"('fixture::Circle', every vtable it has under multiple inheritance) or a " +
-				"vtable's symbol or address. Works with MSVC (RTTI or PDB) and Itanium " +
-				"(GCC/Clang) vtables.",
-			Schema.object()
-					.program()
-					.target("Class, or vtable symbol or address")
-					.build(),
-			ToolDef.Hints.READ_ONLY,
-			args -> getVtable(ctx.program(args), args.requireString("target"))));
 	}
 
 	// -------------------------------------------------------------------------------------------
@@ -381,7 +355,7 @@ public final class MemoryTools {
 					? new AddressSet()
 					: scope.intersectRange(from, scope.getMaxAddress());
 		}
-		int max = Math.clamp(args.integer("max_results", DEFAULT_HITS), 1, MAX_HITS);
+		int max = Math.clamp(args.integer("limit", DEFAULT_HITS), 1, Page.MAX_LIMIT);
 
 		List<Map<String, Object>> hits = new ArrayList<>();
 		Address next = null;
@@ -484,108 +458,6 @@ public final class MemoryTools {
 		if (refs > 0) {
 			m.put("references", refs);
 		}
-		return m;
-	}
-
-	// -------------------------------------------------------------------------------------------
-	// get_vtable
-
-	private static ToolResult getVtable(Program p, String target) {
-		SymbolTable st = p.getSymbolTable();
-		List<VTables.VTable> tables = new ArrayList<>();
-		Namespace cls = null;
-		for (Symbol s : Targets.findSymbols(p, target)) {
-			if ((s.getSymbolType() == SymbolType.CLASS ||
-				s.getSymbolType() == SymbolType.NAMESPACE) &&
-				s.getObject() instanceof Namespace n) {
-				cls = n;
-				break;
-			}
-		}
-		if (cls != null) {
-			// PDB and RTTI can both name one vtable: one entry per address, the longer name.
-			Map<Address, Symbol> vts = new java.util.TreeMap<>();
-			for (Symbol s : st.getSymbols(cls)) {
-				if (VTables.isVTableName(s.getName()) && s.getAddress().isMemoryAddress()) {
-					vts.merge(s.getAddress(), s,
-						(a, b) -> a.getName().length() >= b.getName().length() ? a : b);
-				}
-			}
-			for (Symbol s : vts.values()) {
-				tables.add(VTables.at(p, s.getAddress(), s.getName(true),
-					VTables.isItaniumName(s.getName())));
-			}
-			if (tables.isEmpty()) {
-				throw new ToolException(cls.getName(true) + " has no vtable symbol (no virtual " +
-					"methods, or no RTTI/debug info named it). If you know where it is, pass its " +
-					"address; search_symbols with query 'vftable' or 'vtable' lists named ones.");
-			}
-		}
-		else {
-			Address a = Targets.resolveAddress(p, target);
-			Symbol named = null;
-			for (Symbol s : st.getSymbols(a)) {
-				if (VTables.isVTableName(s.getName())) {
-					named = s;
-					break;
-				}
-			}
-			// An unnamed address is read as MSVC-style: slot 0 at the address itself.
-			tables.add(VTables.at(p, a, named == null ? Fmt.addr(a) : named.getName(true),
-				named != null && VTables.isItaniumName(named.getName())));
-		}
-
-		List<Map<String, Object>> out = new ArrayList<>();
-		for (VTables.VTable t : tables) {
-			out.add(vtableRow(p, t));
-		}
-		Map<String, Object> result = new LinkedHashMap<>();
-		if (cls != null) {
-			result.put("class", cls.getName(true));
-		}
-		result.put("vtables", out);
-		return ToolResult.json(result);
-	}
-
-	private static Map<String, Object> vtableRow(Program p, VTables.VTable t) {
-		Map<String, Object> m = new LinkedHashMap<>();
-		m.put("vtable", t.key());
-		m.put("address", Fmt.addr(t.address()));
-		m.put("layout", t.itanium() ? "itanium" : "msvc");
-		if (t.itanium()) {
-			try {
-				long top = t.pointerSize() == 8 ? p.getMemory().getLong(t.address())
-						: p.getMemory().getInt(t.address());
-				m.put("offset_to_top", top);
-			}
-			catch (MemoryAccessException e) {
-				// header not readable: leave it out
-			}
-		}
-		m.put("slot_count", t.slots().size());
-		List<Map<String, Object>> slots = new ArrayList<>();
-		for (int i = 0; i < t.slots().size() && i < MAX_SLOTS_SHOWN; i++) {
-			Map<String, Object> s = new LinkedHashMap<>();
-			long offset = (long) i * t.pointerSize();
-			s.put("index", i);
-			s.put("offset", "0x" + Long.toHexString(offset));
-			Function f = t.slots().get(i);
-			if (f != null) {
-				s.put("function", Fmt.qualified(f));
-				s.put("address", Fmt.addr(f.getEntryPoint()));
-				String name = f.getName();
-				if (name.contains("purecall") || name.contains("__cxa_pure_virtual")) {
-					s.put("pure", true);
-				}
-			}
-			else {
-				Address to = VTables.pointer(p, t.firstSlot().add(offset));
-				s.put("function", null);
-				s.put("points_to", to == null ? null : Fmt.addr(to));
-			}
-			slots.add(s);
-		}
-		m.put("slots", slots);
 		return m;
 	}
 }
