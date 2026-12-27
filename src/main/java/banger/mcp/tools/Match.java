@@ -20,10 +20,9 @@ final class Match {
 
 	/** Adds the standard {@code query}/{@code mode} arguments. */
 	static Schema args(Schema s, String what) {
-		return s.string(QUERY, "Text to look for in " + what + ". Omit to match everything.")
-				.choice(MODE, "How 'query' matches: 'substring' (default, case-insensitive), " +
-					"'exact' (case-sensitive), or 'regex' (Java regex, case-insensitive, " +
-					"searched anywhere in the name).", "substring", "exact", "regex");
+		return s.string(QUERY, "Text to find in " + what + ". Omit to list all.")
+				.choice(MODE, "Default substring. Only exact is case-sensitive.", "substring",
+					"exact", "regex");
 	}
 
 	/** Predicate over names; accepts everything when no query is given. */

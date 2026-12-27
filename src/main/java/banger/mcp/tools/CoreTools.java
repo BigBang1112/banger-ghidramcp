@@ -39,9 +39,8 @@ public final class CoreTools {
 	public static void register(ToolRegistry registry, GhidraContext ctx) {
 		if (!ctx.env().hasUserInterface()) {
 			registry.register(new ToolDef("shutdown", "Shut down headless server",
-				"Stops a headless server (started with the BangerMcpServe.java script) after this " +
-					"reply. Unsaved changes are lost; call save_program, or vt_save_session " +
-					"through version_tracking, first.",
+				"Stops this server. Unsaved changes are lost; call save_program, or " +
+					"vt_save_session through version_tracking, first.",
 				Schema.empty(), ToolDef.Hints.SERVER_CONTROL, args -> {
 					if (!ctx.env().requestShutdown()) {
 						throw new ToolException(
@@ -53,25 +52,19 @@ public final class CoreTools {
 		}
 
 		registry.register(new ToolDef("list_programs", "List programs",
-			"Lists the programs (binaries: executables, libraries, firmware) in the user's " +
-				"Ghidra project, including ones that are not open. A good first call for any " +
-				"decompilation or reverse engineering task: they are already loaded, so no file " +
-				"path is needed. Each entry has the project path (use it as the 'program' " +
-				"argument of other tools), whether it is open, and its language and compiler. " +
-				"Use project_id as expected_project on follow-up calls. active_program is the " +
-				"current GUI program's path, or null. Paged.",
+			"Lists the programs (binaries) in the user's Ghidra project, open or not, with the " +
+				"active one. Call it first for any decompilation or reverse engineering task.",
 			Match.args(Schema.object(), "the project path")
-					.bool("open_only", "Only list programs that are open. Default false.")
+					.bool("open_only", "Default false.")
 					.paging(100)
 					.build(),
 			ToolDef.Hints.READ_ONLY, args -> listPrograms(ctx, args)));
 
 		registry.register(new ToolDef("program_info", "Program info",
-			"Summary of one program: format, language, compiler, image base, hashes, memory " +
-				"blocks, analysis state, and whether debug info (PDB or DWARF) was applied.",
+			"Format, language, compiler, hashes, memory blocks, debug info (PDB or DWARF), and " +
+				"how much of the program is named (symbolized, partial or stripped).",
 			Schema.object().program().build(),
 			ToolDef.Hints.READ_ONLY, args -> programInfo(ctx.program(args))));
-
 	}
 
 	private static ToolResult listPrograms(GhidraContext ctx, ToolArgs args) {
@@ -154,6 +147,7 @@ public final class CoreTools {
 		out.put("functions", p.getFunctionManager().getFunctionCount() - external);
 		out.put("external_functions", external);
 		out.put("symbols", p.getSymbolTable().getNumSymbols());
+		out.putAll(naming(p));
 
 		List<Map<String, Object>> blocks = new ArrayList<>();
 		for (MemoryBlock b : p.getMemory().getBlocks()) {
@@ -197,7 +191,52 @@ public final class CoreTools {
 		return m;
 	}
 
-	/** Symbol quality figures for one program (also used by version tracking preflight). */
+	/**
+	 * Where a function's name comes from. A thunk's name is derived from its target (source
+	 * "default"), so the target's name is what counts; imports are named by the import table.
+	 */
+	private static SourceType nameSource(Function f) {
+		Function target = f.isThunk() ? f.getThunkedFunction(true) : null;
+		if (target == null) {
+			return f.getSymbol().getSource();
+		}
+		SourceType source = target.getSymbol().getSource();
+		return target.isExternal() && source == SourceType.DEFAULT ? SourceType.IMPORTED : source;
+	}
+
+	private static String verdict(double namedRatio, boolean hasDebug) {
+		if (namedRatio >= 0.8 && hasDebug) {
+			return "symbolized";
+		}
+		return namedRatio >= 0.3 || hasDebug ? "partial" : "stripped";
+	}
+
+	private static double round(double ratio) {
+		return Math.round(ratio * 1000) / 1000.0;
+	}
+
+	/** The verdict of {@link #coverage} without its slower signature and source-line counts. */
+	private static Map<String, Object> naming(Program p) {
+		int total = 0, named = 0;
+		for (Function f : p.getFunctionManager().getFunctions(true)) {
+			if (!isLinkerStub(p, f)) {
+				total++;
+				if (nameSource(f) != SourceType.DEFAULT) {
+					named++;
+				}
+			}
+		}
+		double ratio = total == 0 ? 0 : (double) named / total;
+		Map<String, Object> debug = debugInfo(p);
+		Map<String, Object> m = new LinkedHashMap<>();
+		m.put("named_functions", named);
+		m.put("named_ratio", round(ratio));
+		m.put("verdict", verdict(ratio, (Boolean) debug.get("pdb_loaded") ||
+			(Boolean) debug.get("dwarf_loaded")));
+		return m;
+	}
+
+	/** Symbol quality figures for one program, for version tracking preflight. */
 	public static Map<String, Object> coverage(Program p) {
 		SourceFileManager sfm = p.getSourceFileManager();
 		Map<SourceType, Integer> bySource = new EnumMap<>(SourceType.class);
@@ -211,19 +250,10 @@ public final class CoreTools {
 				continue;
 			}
 			total++;
-			// A thunk's name is derived from its target (source "default"), so the target's
-			// name is what counts; imports are named by the import table.
-			SourceType source = f.getSymbol().getSource();
 			if (f.isThunk()) {
 				thunks++;
-				Function target = f.getThunkedFunction(true);
-				if (target != null) {
-					source =
-						target.isExternal() && target.getSymbol().getSource() == SourceType.DEFAULT
-								? SourceType.IMPORTED
-								: target.getSymbol().getSource();
-				}
 			}
+			SourceType source = nameSource(f);
 			bySource.merge(source, 1, Integer::sum);
 			if (source == SourceType.DEFAULT && unnamed.size() < 10) {
 				Map<String, Object> u = Fmt.funcRef(f);
@@ -244,17 +274,7 @@ public final class CoreTools {
 		boolean hasDebug = (Boolean) debug.get("pdb_loaded") || (Boolean) debug.get("dwarf_loaded");
 		double namedRatio = total == 0 ? 0 : (double) named / total;
 
-		String verdict;
 		List<String> notes = new ArrayList<>();
-		if (namedRatio >= 0.8 && hasDebug) {
-			verdict = "symbolized";
-		}
-		else if (namedRatio >= 0.3 || hasDebug) {
-			verdict = "partial";
-		}
-		else {
-			verdict = "stripped";
-		}
 		if (!hasDebug) {
 			notes.add(
 				"No PDB or DWARF was applied; names come from exports, symbol tables or analysis only.");
@@ -272,10 +292,10 @@ public final class CoreTools {
 		}
 		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("program", p.getName());
-		out.put("verdict", verdict);
+		out.put("verdict", verdict(namedRatio, hasDebug));
 		out.put("functions", total);
 		out.put("named_functions", named);
-		out.put("named_ratio", Math.round(namedRatio * 1000) / 1000.0);
+		out.put("named_ratio", round(namedRatio));
 		out.put("names_from_debug_or_exports", fromDebugOrExports);
 		out.put("names_by_source", sources);
 		out.put("thunks", thunks);

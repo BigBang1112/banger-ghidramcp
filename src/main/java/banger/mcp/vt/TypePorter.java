@@ -111,7 +111,7 @@ public final class TypePorter {
 			if (found.isEmpty()) {
 				throw new ToolException(
 					"No type named " + n + " in " + src.getName() +
-						"; give its exact name or its path ('/category/Name').");
+						". Find it with get_type.");
 			}
 			if (found.size() > 1) {
 				throw new ToolException("Type name " + n + " is ambiguous; use a path: " +

@@ -47,7 +47,7 @@ class McpServerManagerTest {
 			assertNotEquals("http://127.0.0.1:0/mcp", manager.endpoint());
 			ConnectionStatus initial = manager.connectionStatus();
 			assertNull(initial.project());
-			assertEquals(13, initial.toolCount());
+			assertEquals(17, initial.toolCount());
 			assertEquals(Result.CONNECTED,
 				manager.testConnection(initial.revision()).get(10, TimeUnit.SECONDS));
 

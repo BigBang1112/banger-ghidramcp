@@ -5,7 +5,7 @@ BangerGhidraMCP is an MCP server that allows AI assistants to read and annotate 
 It is designed for binaries that come with symbols and for version tracking between builds, so the names, comments and types you've worked out easily carry over to the next build.
 
 - Simple to install, no Python bridge, no separate process
-- Small tool list, with 14 tools in the GUI and 13 in headless mode. The version tracking tools load on demand.
+- Small tool list, with 18 tools in the GUI and 17 in headless mode. The version tracking tools load on demand.
 - Every edit is one undo step in Ghidra, labelled `MCP: …`, and `undo` only ever reverts MCP's own edits
 - Symbols-first version tracking pipeline, also between 64-bit and 32-bit builds of the same program
 - Listens on `127.0.0.1` only, rejects browser origins, optional bearer token
@@ -74,8 +74,10 @@ Every `target` takes a symbol name (`main`, `ns::Class::method`, or mangled), or
 
 When targeting a program explicitly, take its path and the `project_id` from `list_programs`. Pass them as `program` and `expected_project` on program-scoped calls, especially edits. If Ghidra switches projects, call `list_programs` again and check which project and program you intend to use. Restart inventory paging without a cursor after a switch or server restart.
 
-- **Programs:** `list_programs`, `program_info`
+- **Programs:** `list_programs`, `program_info` (also says how much of the program is named)
 - **Symbols and functions:** `search_symbols`, `list_functions`, `get_function`, `decompile`, `disassemble`, `xrefs`
+- **Strings and types:** `search_strings`, `get_type` (a full name shows the definition, part of a name lists what matches)
+- **Memory:** `read_memory` (hex, integers, or pointers with what they point at), `search_memory` (byte patterns with `??` wildcards, or text)
 - **UI:** `current_location` (what you're looking at), `goto`. Only in the GUI
 - **Edits:** `batch_annotate` (all-or-nothing), `undo`, `save_program`
 - **Version tracking:** `version_tracking`, which loads and runs the [version tracking tools](#version-tracking)

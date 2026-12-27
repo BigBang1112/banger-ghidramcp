@@ -41,16 +41,16 @@ public final class SymbolTools {
 
 	public static void register(ToolRegistry registry, GhidraContext ctx) {
 		registry.register(new ToolDef("search_symbols", "Search symbols",
-			"Searches the symbol table by name. Matches both the simple name and the qualified " +
-				"name (ns::Class::method). Covers functions, labels (including data and mangled " +
-				"names), classes, namespaces and external imports. Paged.",
+			"Finds functions, labels, data, classes, namespaces and imports by simple, qualified " +
+				"(ns::Class::method) or mangled name.",
 			Match.args(Schema.object().program(), "symbol names")
-					.string("types", "Comma-separated symbol types to include: function, label, " +
-						"class, namespace, library, global_var. Default: all of these.")
+					.string("types",
+						"Comma-separated: function, label, class, namespace, library, " +
+							"global_var. Default all.")
 					.string("source",
-						"Only symbols from this source: imported (PDB/DWARF/exports), " +
-							"analysis, user_defined, or default.")
-					.bool("include_external", "Include external (imported) symbols. Default true.")
+						"Only from this source: imported (PDB/DWARF/exports), analysis, " +
+							"user_defined or default.")
+					.bool("include_external", "Include imports. Default true.")
 					.paging(100)
 					.build(),
 			ToolDef.Hints.READ_ONLY, args -> searchSymbols(ctx.program(args), args)));

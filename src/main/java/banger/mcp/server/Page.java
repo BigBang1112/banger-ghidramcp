@@ -86,8 +86,8 @@ public final class Page {
 		return out;
 	}
 
-	/** Size budget per page, well below ToolRegistry's hard cap. */
-	public static final int MAX_PAGE_CHARS = 120_000;
+	/** Size budget per page, so that one result can't fill the client's context. */
+	public static final int MAX_PAGE_CHARS = 60_000;
 
 	private static final com.google.gson.Gson GSON = new com.google.gson.Gson();
 

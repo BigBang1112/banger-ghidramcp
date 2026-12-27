@@ -12,6 +12,7 @@ import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.Test;
 
+import com.google.gson.Gson;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -33,10 +34,11 @@ import io.modelcontextprotocol.spec.McpSchema;
 
 class ToolCatalogTest {
 
+	private static final int MAX_CATALOG_CHARS = 16_000;
 	private static final Set<String> CORE =
 		Set.of("list_programs", "program_info", "search_symbols", "list_functions", "get_function",
 			"decompile", "disassemble", "xrefs", "batch_annotate", "undo", "save_program",
-			"version_tracking");
+			"search_strings", "get_type", "read_memory", "search_memory", "version_tracking");
 	private static final Set<String> LAZY = Set.of("vt_list_sessions", "vt_create_session",
 		"vt_session_info", "vt_list_correlators", "vt_run_correlator", "vt_matches",
 		"vt_match_detail", "vt_set_status", "vt_apply_markup", "vt_save_session", "vt_preflight",
@@ -61,6 +63,23 @@ class ToolCatalogTest {
 					.stream()
 					.map(ToolDef::name)
 					.collect(Collectors.toSet()));
+		}
+	}
+
+	/** Every client pays for the tool list in every session, so it has a budget. */
+	@Test
+	void theToolListStaysSmall() {
+		try (GhidraContext ctx = new GhidraContext(new GuiGhidraEnv())) {
+			int total = 0;
+			for (ToolDef tool : BangerMcp.tools(ctx).list()) {
+				int chars = new Gson().toJson(Map.of("name", tool.name(), "title", tool.title(),
+					"description", tool.description(), "inputSchema", tool.inputSchema())).length();
+				System.out.println(tool.name() + " " + chars);
+				total += chars;
+			}
+			System.out.println("total " + total);
+			assertTrue(total <= MAX_CATALOG_CHARS, "the tool list has " + total +
+				" characters. Shorten descriptions or drop a tool before raising the budget.");
 		}
 	}
 

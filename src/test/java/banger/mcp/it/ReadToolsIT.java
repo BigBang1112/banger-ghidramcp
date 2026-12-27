@@ -75,6 +75,9 @@ class ReadToolsIT {
 		assertTrue(r.get("pdb_loaded").getAsBoolean());
 		assertEquals("0x140000000", r.get("image_base").getAsString());
 		assertTrue(r.get("functions").getAsInt() > 50);
+		assertEquals("symbolized", r.get("verdict").getAsString(), r.toString());
+		Map<String, Object> full = CoreTools.coverage(g.read().program);
+		assertEquals(full.get("named_ratio"), r.get("named_ratio").getAsDouble());
 	}
 
 	@Test
@@ -235,6 +238,36 @@ class ReadToolsIT {
 		assertTrue(
 			classes.containsAll(List.of("fixture::Circle", "fixture::Rectangle", "fixture::Shape")),
 			classes.toString());
+	}
+
+	@Test
+	void getTypeShowsOneTypeAndListsPartialMatches() {
+		String def = g.call("get_type", Map.of("name", "Packet"));
+		assertTrue(def.contains("struct Packet"), def);
+		assertTrue(def.contains("/* 0x0018 */ int payload_length"), def);
+
+		JsonObject r = obj("get_type", Map.of("name", "packe"));
+		JsonArray types = r.getAsJsonArray("types");
+		assertTrue(types.size() > 1, r.toString());
+		boolean listed = false;
+		for (JsonElement e : types) {
+			String path = e.getAsJsonObject().get("path").getAsString();
+			assertFalse(path.contains("*"), "pointers only repeat their type: " + path);
+			listed |= path.endsWith("/Packet");
+		}
+		assertTrue(listed, r.toString());
+
+		ToolResult none = g.callRaw("get_type", Map.of("name", "NoSuchTypeAnywhere"));
+		assertTrue(none.isError() && none.text().contains("NoSuchTypeAnywhere"), none.text());
+	}
+
+	@Test
+	void stringsWithReferencingFunctions() {
+		JsonObject r = obj("search_strings", Map.of("query", "bad magic"));
+		JsonObject s = r.getAsJsonArray("strings").get(0).getAsJsonObject();
+		assertEquals("parse_packet: bad magic", s.get("value").getAsString());
+		assertEquals("fixture::parse_packet",
+			s.getAsJsonArray("referenced_by").get(0).getAsString());
 	}
 
 	@Test

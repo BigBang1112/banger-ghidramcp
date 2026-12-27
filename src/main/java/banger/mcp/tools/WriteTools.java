@@ -84,10 +84,6 @@ public final class WriteTools {
 
 	/** Values of the 'source' argument of the edit tools. */
 	static final String[] SOURCES = { "user_defined", "imported", "analysis" };
-	static final String SOURCE_DOC = "Where the edit is recorded as coming from (default " +
-		"user_defined: a hand-made edit). Use imported when repairing what symbols or a port " +
-		"brought in, so it stays marked as such: Ghidra's analyzers and vt_apply_markup " +
-		"treat user_defined names and signatures as the analyst's own and leave them alone.";
 
 	private WriteTools() {
 	}
@@ -127,147 +123,60 @@ public final class WriteTools {
 		return ns;
 	}
 
-	private static List<ToolDef> annotationTools(GhidraContext ctx) {
-		ToolDef rename = RENAME.tool(ctx, "Rename",
-			"Renames a function, label, global variable, namespace or class. If the address has " +
-				"only a default name (DAT_/LAB_), a label is created. A qualified new name " +
-				"('ns::Class::name') also moves the symbol into that namespace, creating it if " +
-				"needed; '::' inside template arguments does not split " +
-				"('CFastBuffer<Gm::GmVec3>::~CFastBuffer<Gm::GmVec3>' is a destructor in class " +
-				"CFastBuffer<Gm::GmVec3>). For a name that itself contains '::' outside '<>', " +
-				"such as a demangled `dynamic_initializer_for_'X::y'', pass 'namespace': then " +
-				"new_name is used as is. For decompiler locals and parameters use set_variable.",
-			Schema.object()
-					.program()
-					.target("Symbol or address to rename")
-					.string("new_name", "The new name, optionally qualified with '::'.")
-					.string("namespace",
-						"Namespace or class to put the symbol in ('ns::Class'; empty for the " +
-							"global namespace). When given, new_name is not split at '::'.")
-					.choice("source", SOURCE_DOC, SOURCES)
-					.required("new_name")
-					.build());
-
-		ToolDef comment = SET_COMMENT.tool(ctx, "Set comment",
-			"Sets or clears a comment. Default type: 'plate' at a function entry, else 'eol'. " +
-				"An empty comment removes it.",
-			Schema.object()
-					.program()
-					.target("Address or symbol to comment")
-					.string("comment", "Comment text; empty to remove.")
-					.choice("type", "Comment type.", "eol", "pre", "post", "plate", "repeatable")
-					.required("comment")
-					.build());
-
-		ToolDef signature = SET_SIGNATURE.tool(ctx, "Set function signature",
-			"Sets a function's prototype from C, e.g. 'int checksum(Packet *pkt, int len)', " +
-				"and/or its calling convention. Parameter names and types and the return type " +
-				"are applied; the function name in the text is ignored (use rename). A calling " +
-				"convention can be written in the prototype ('int __thiscall " +
-				"Shape::area(Shape *this)') or passed alone as calling_convention to change " +
-				"only that. It must be one the program's compiler defines (Windows x86 and " +
-				"x86-64: __cdecl, __stdcall, __fastcall, __thiscall); an unknown one is " +
-				"refused with the list of valid ones.",
-			Schema.object()
-					.program()
-					.target("Function to change")
-					.string("signature",
-						"C function prototype, optionally with a calling convention. Optional " +
-							"when calling_convention is given.")
-					.string("calling_convention",
-						"Calling convention to set, e.g. '__stdcall' or '__thiscall'; " +
-							"'default' for the compiler's default.")
-					.choice("source", SOURCE_DOC, SOURCES)
-					.build());
-
-		ToolDef variable = SET_VARIABLE.tool(ctx, "Rename or retype a variable",
-			"Renames and/or retypes a local variable or parameter as shown in the decompiler " +
-				"output (e.g. 'uVar1', 'param_2', 'local_18'). Use names exactly as decompile prints them.",
-			Schema.object()
-					.program()
-					.target("Function containing the variable")
-					.string("variable", "Current variable name from the decompiler output.")
-					.string("new_name", "New name (optional if only changing the type).")
-					.string("type",
-						"New data type, e.g. 'uint', 'Packet *', 'char[16]' (optional).")
-					.choice("source", SOURCE_DOC, SOURCES)
-					.required("variable")
-					.build());
-
-		ToolDef dataType = SET_DATA_TYPE.tool(ctx, "Set data type",
-			"Applies a data type at an address (e.g. make a global a 'Packet' or 'char[32]'). " +
-				"Replaces a data item that starts there; fails if it would overlap other defined " +
-				"data unless force=true (destructive: clears the conflicting items).",
-			Schema.object()
-					.program()
-					.target("Address or data symbol")
-					.string("type",
-						"Data type expression, e.g. 'uint', 'Packet', 'char *', 'byte[16]'.")
-					.bool("force",
-						"Clear any conflicting data. Destructive; disabled unless allowed in settings.")
-					.required("type")
-					.build());
-
-		ToolDef defineTypes = DEFINE_TYPES.tool(ctx, "Define data types from C",
-			"Adds structures, unions, enums and typedefs to the program from C declarations, e.g. " +
-				"'struct Header { uint magic; ushort version; };'. Types already in the program " +
-				"can be referenced. Returns the created type paths.",
-			Schema.object()
-					.program()
-					.string("c_code", "One or more C type declarations.")
-					.required("c_code")
-					.build());
-		return List.of(rename, comment, signature, variable, dataType, defineTypes);
-	}
+	/**
+	 * One line per edit. The arguments are described here once, because a schema per edit
+	 * repeats the same fields and made this tool a third of the whole tool list.
+	 */
+	private static final String BATCH_DOC = """
+		Applies edits as one undo step, all or nothing. Edits and their args ([] optional):
+		- rename: target, new_name, [namespace, source]. Function, label, global, class or \
+		namespace; an unnamed address gets a label. 'A::B::name' also moves it into A::B. For a \
+		name with its own '::' outside '<>', pass namespace ('' is global) and new_name is used as is.
+		- set_comment: target, comment, [type]. '' removes it. type: eol, pre, post, plate, \
+		repeatable (default plate at a function entry, else eol).
+		- set_signature: target, signature and/or calling_convention, [source]. C prototype like \
+		'int __thiscall area(Shape *this)'; its function name is ignored.
+		- set_variable: target (function), variable, new_name and/or type, [source]. A local or \
+		parameter exactly as decompile prints it.
+		- set_data_type: target, type, [force]. type like 'uint', 'Packet *', 'char[32]'. \
+		force=true clears overlapping data (destructive).
+		- define_types: c_code. C struct, union, enum and typedef declarations.
+		target: symbol name or address. source: user_defined (default), imported (when repairing \
+		what symbols or a port brought in) or analysis.""";
 
 	/** Registers the annotation batch, undo and save. */
 	public static void register(ToolRegistry registry, GhidraContext ctx) {
 		Map<String, ProgramEdit> batchEdits = new LinkedHashMap<>();
 		ANNOTATIONS.forEach(edit -> batchEdits.put(edit.name(), edit));
-		List<ToolDef> annotations = annotationTools(ctx);
-		// The edits are only served through this tool, so describe their arguments here.
-		Map<String, Object> operationSchema =
-			Map.of("oneOf", annotations.stream().map(WriteTools::batchSchema).toList());
-		registry.register(new ToolDef("batch_annotate", "Batch annotate",
-			"Applies several edits as ONE undo step, all-or-nothing: if any edit fails, none are " +
-				"kept. All operations apply to 'program'. Supported edits: " +
-				String.join(", ", batchEdits.keySet()) + ".",
+		Map<String, Object> operationSchema = Schema.object()
+				.choice("tool", null, batchEdits.keySet().toArray(String[]::new))
+				.anyObject("args", null)
+				.required("tool", "args")
+				.build();
+		registry.register(new ToolDef("batch_annotate", "Batch annotate", BATCH_DOC,
 			Schema.object()
 					.program()
 					.array("operations", "The edits, in order.", operationSchema)
-					.string("description", "Optional label for the undo step.")
+					.string("description", "Label for the undo step.")
 					.required("operations")
 					.build(),
 			ToolDef.Hints.WRITE, args -> batch(registry, ctx, args, batchEdits)));
 
 		registry.register(new ToolDef("undo", "Undo last MCP edit",
-			"Undoes the most recent change to the program, but only if it was made through MCP " +
-				"(its undo label starts with 'MCP:'). Changes the user made in Ghidra are never undone.",
+			"Undoes the last change to the program if it was made through MCP. Never undoes the " +
+				"user's own changes.",
 			Schema.object().program().build(),
 			ToolDef.Hints.WRITE,
 			args -> undo(ctx, ctx.program(args))));
 
 		registry.register(new ToolDef("save_program", "Save program",
-			"Saves the program to the project. Needed for programs that are not open in a Ghidra " +
-				"window, whose changes are otherwise lost when the server stops. Note: this also " +
-				"saves any unsaved changes the user made in Ghidra.",
+			"Saves the program, including unsaved changes the user made in Ghidra. Changes to " +
+				"programs not open in a Ghidra window are lost without it.",
 			Schema.object()
 					.program()
-					.string("description", "Optional save comment.")
+					.string("description", "Save comment.")
 					.build(),
 			ToolDef.Hints.WRITE, args -> save(ctx.program(args), args)));
-	}
-
-	private static Map<String, Object> batchSchema(ToolDef annotation) {
-		Map<String, Object> args = new LinkedHashMap<>(annotation.inputSchema());
-		Map<?, ?> properties = new LinkedHashMap<>((Map<?, ?>) args.get("properties"));
-		properties.remove("program");
-		properties.remove("expected_project");
-		args.put("properties", properties);
-		return Map.of("type", "object", "description", annotation.description(), "properties",
-			Map.of("tool", Map.of("type", "string", "enum", List.of(annotation.name())), "args",
-				args),
-			"required", List.of("tool", "args"));
 	}
 
 	// -------------------------------------------------------------------------------------------

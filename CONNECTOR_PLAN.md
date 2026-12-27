@@ -17,7 +17,7 @@ Before this work, `BangerMcp` registered all 59 tools together, including tools 
 
 ## Proposed tool surface
 
-Target **14 tools in GUI mode**, with GUI-only tools omitted in headless mode. Keep existing names and schemas for these operations where practical. Add project context fields compatibly and document any schema changes that require migration.
+Target **18 tools in GUI mode**, with GUI-only tools omitted in headless mode. Keep existing names and schemas for these operations where practical. Add project context fields compatibly and document any schema changes that require migration.
 
 | Capability | Default tools |
 | --- | --- |
@@ -25,6 +25,7 @@ Target **14 tools in GUI mode**, with GUI-only tools omitted in headless mode. K
 | Follow the Ghidra UI | `current_location`, `goto` |
 | Find code in symbolized and stripped programs | `search_symbols`, `list_functions`, `get_function` |
 | Inspect code | `decompile`, `disassemble`, `xrefs` |
+| Look up data | `search_strings`, `get_type`, `read_memory`, `search_memory` |
 | Edit and persist annotations | `batch_annotate`, `undo`, `save_program` |
 | Compare builds | `version_tracking` |
 
@@ -35,7 +36,11 @@ Target **14 tools in GUI mode**, with GUI-only tools omitted in headless mode. K
 | `run_script` | Removed, along with its setting and headless flag. |
 | `rename`, `set_comment`, `set_signature`, `set_variable`, `set_data_type`, `define_types` | Available as `batch_annotate` operations, including single-edit batches. |
 | `vt_*`, `job_status`, `job_cancel` | Loaded and run through `version_tracking`. The stateless transport for MCP 2025-11-25 and earlier can't announce a changed tool list, so the tools are returned by that call and never added to `tools/list`. |
-| Other symbol, function and data queries, raw memory and vtables, listing edits, and repairs | Removed. Bring one back only for a demonstrated recurring need. |
+| `search_types`, `symbol_coverage` | Merged into `get_type` and `program_info`. |
+| `search_strings`, `get_type`, `read_memory`, `search_memory` | In the catalog, based on past use. |
+| Other symbol and function queries, vtables, listing edits, and repairs | Removed. Bring one back only for a demonstrated recurring need. |
+
+The tool list is sent to every client in every session, so `ToolCatalogTest` limits its size. Shorten descriptions or drop a tool before raising that limit.
 
 Keep Jetty and both protocol adapters independent of workflow code. Tools use the existing `GhidraContext` for project-scoped services and cleanup. The write and destructive settings are checked for each tool that `version_tracking` runs.
 

@@ -61,15 +61,13 @@ public final class Schema {
 	/** The standard optional {@code program} argument. */
 	public Schema program() {
 		return string("program",
-			"Project path or name of the program (see list_programs). Defaults to the program " +
-				"active in Ghidra, or the only open one.")
-						.string("expected_project",
-							"Optional project_id from list_programs. Refuses the " +
-								"request if Ghidra switched projects. Pass the program path explicitly for edits.");
+			"Program path from list_programs. Default: the active or only open one.")
+					.string("expected_project",
+						"project_id from list_programs. Refuses the call after a project switch.");
 	}
 
-	private static final String TARGET_FORMS = ": a symbol name (plain like 'main', qualified " +
-		"like 'ns::Class::method', or mangled) or an address like '0x140001000'.";
+	private static final String TARGET_FORMS = ": symbol name (plain, qualified or mangled) " +
+		"or address (0x...).";
 
 	/** The standard required {@code target} argument. */
 	public Schema target(String what) {
@@ -79,17 +77,22 @@ public final class Schema {
 
 	/** The standard {@code target} argument, or up to {@code max} of them in {@code targets}. */
 	public Schema targets(String what, int max) {
-		string("target", what + TARGET_FORMS + " Required unless 'targets' is given.");
-		return array("targets", "Instead of 'target': up to " + max + " targets in the same " +
-			"program, handled in one call. Prefer this to many parallel calls.",
+		string("target", what + TARGET_FORMS + " Or use 'targets'.");
+		return array("targets", "Up to " + max + " targets in one call. Prefer this to " +
+			"many parallel calls.",
 			Map.of("type", "string"));
 	}
 
 	/** The standard {@code limit} and {@code cursor} paging arguments. */
 	public Schema paging(int defaultLimit) {
-		integer("limit", "Maximum entries to return (default " + defaultLimit + ", max " +
-			Page.MAX_LIMIT + ").");
-		return string("cursor", "next_cursor from a previous call, to get the next page.");
+		integer("limit", "Entries per page (default " + defaultLimit + ", max " + Page.MAX_LIMIT +
+			").");
+		return cursor();
+	}
+
+	/** The standard {@code cursor} argument. */
+	public Schema cursor() {
+		return string("cursor", "next_cursor from the previous page.");
 	}
 
 	public Schema required(String... names) {

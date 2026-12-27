@@ -8,7 +8,9 @@ import banger.mcp.server.ToolPolicy;
 import banger.mcp.server.ToolRegistry;
 import banger.mcp.tools.ContextTools;
 import banger.mcp.tools.CoreTools;
+import banger.mcp.tools.DataTools;
 import banger.mcp.tools.FunctionTools;
+import banger.mcp.tools.MemoryTools;
 import banger.mcp.tools.SymbolTools;
 import banger.mcp.tools.VersionTracking;
 import banger.mcp.tools.WriteTools;
@@ -21,8 +23,8 @@ public final class BangerMcp {
 
 	static final String INSTRUCTIONS = """
 		Use this connector to reverse engineer binaries in the open Ghidra project. It runs \
-		inside Ghidra, so no file path or upload is needed. Inspect functions, decompile, \
-		disassemble, follow cross-references, and annotate programs.
+		inside Ghidra, so no file path or upload is needed. Decompile, disassemble, \
+		follow cross-references, look up symbols, strings, types and memory, and annotate programs.
 		Start with list_programs to get a program path and its project_id. Use them as 'program' \
 		and 'expected_project' on follow-up calls. Targets accept an address or symbol name. \
 		For paged results, pass next_cursor unchanged as 'cursor'. Use batch_annotate for edits, \
@@ -85,6 +87,8 @@ public final class BangerMcp {
 		}
 		SymbolTools.register(registry, ctx);
 		FunctionTools.register(registry, ctx);
+		DataTools.register(registry, ctx);
+		MemoryTools.register(registry, ctx);
 		WriteTools.register(registry, ctx);
 		VersionTracking.register(registry, ctx);
 		return registry;

@@ -42,14 +42,12 @@ public final class VersionTracking {
 	public static void register(ToolRegistry registry, GhidraContext ctx) {
 		VersionTracking vt = new VersionTracking(ctx);
 		registry.register(new ToolDef(NAME, "Version Tracking",
-			"Compares two builds of a program: matches functions of an older, annotated build " +
-				"against a newer one, ports names, comments, signatures and types, and reports a " +
-				"patch diff. Call it without arguments to load the available tools (vt_*, " +
-				"job_status, job_cancel) with their descriptions and argument schemas. Then pass " +
-				"'tool' and 'args' to run one.",
+			"Matches two builds of a program, ports names, comments, signatures and types " +
+				"between them, and reports a patch diff. Call it without arguments to load its " +
+				"tools (vt_*, job_status, job_cancel), then pass 'tool' and 'args' to run one.",
 			Schema.object()
-					.string("tool", "Tool to run, e.g. 'vt_run_pipeline'. Omit to list the tools.")
-					.anyObject("args", "Arguments of that tool, following its input_schema.")
+					.string("tool", "Omit to list the tools.")
+					.anyObject("args", "Following the tool's input_schema.")
 					.build(),
 			HINTS, args -> vt.call(registry, args)));
 	}

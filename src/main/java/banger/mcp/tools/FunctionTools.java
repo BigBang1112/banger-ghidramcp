@@ -66,86 +66,73 @@ public final class FunctionTools {
 
 	public static void register(ToolRegistry registry, GhidraContext ctx) {
 		registry.register(new ToolDef("list_functions", "List functions",
-			"Lists functions with qualified name, entry address, size and name source. Filter by " +
-				"name, namespace/class, size, or default (FUN_) names. Paged.",
+			"Lists functions with address, size and where the name comes from.",
 			Match.args(Schema.object().program(), "qualified function names")
 					.string("namespace",
-						"Only functions in this namespace or class (qualified, e.g. 'fixture::Circle'), including nested ones.")
-					.integer("min_size", "Minimum body size in bytes.")
-					.integer("max_size", "Maximum body size in bytes.")
-					.bool("default_names_only",
-						"Only functions still named FUN_... (unrecovered names).")
-					.bool("include_thunks", "Include thunks. Default true.")
-					.bool("include_external",
-						"Include external (imported) functions. Default false.")
-					.bool("include_signature", "Add each function's prototype. Default false.")
-					.choice("sort", "Order of results. Default address.", "address", "name", "size")
+						"Only this namespace or class, e.g. 'fixture::Circle', with nested ones.")
+					.integer("min_size", "In bytes.")
+					.integer("max_size", "In bytes.")
+					.bool("default_names_only", "Only unnamed (FUN_...) functions.")
+					.bool("include_thunks", "Default true.")
+					.bool("include_external", "Include imported functions. Default false.")
+					.bool("include_signature", "Add prototypes. Default false.")
+					.choice("sort", "Default address.", "address", "name", "size")
 					.paging(100)
 					.build(),
 			ToolDef.Hints.READ_ONLY, args -> listFunctions(ctx.program(args), args)));
 
 		registry.register(new ToolDef("get_function", "Get function",
-			"Details of one function in a binary: signature, calling convention, parameters and " +
-				"locals with storage, thunk target, tags, comment, source file:line (when line " +
-				"info exists), and its callers and callees. Pair it with decompile to work out " +
-				"what a function does. Several functions at once with 'targets'; 'brief' keeps " +
-				"only name, signature, size, callers and callees.",
+			"Signature, parameters and locals with storage, comment, source file:line, callers " +
+				"and callees of a function.",
 			Schema.object()
 					.program()
-					.targets("Function to describe (or any address inside it)", MAX_BATCH)
+					.targets("Function, or an address inside it", MAX_BATCH)
 					.bool("brief",
 						"Only name, signature, size, callers and callees. Default false.")
-					.integer("max_related", "Callers and callees listed (each still counted in " +
-						"full): default " + RELATED_LIMIT + ", 0-" + MAX_RELATED + ".")
+					.integer("max_related", "Callers and callees listed (default " + RELATED_LIMIT +
+						", max " + MAX_RELATED + ").")
 					.build(),
 			ToolDef.Hints.READ_ONLY, args -> getFunctions(ctx.program(args), args)));
 
 		registry.register(new ToolDef("decompile", "Decompile",
 			"Decompiles a function of a binary to C pseudocode with Ghidra's decompiler. The " +
 				"tool for any decompilation, reverse engineering or 'what does this function " +
-				"do' question. Takes a function name or an address; current_location gives the " +
-				"function the user is looking at. Results are cached until the program changes. " +
-				"Long output is split into pages of lines; pass next_cursor back as 'cursor'. " +
-				"Set with_addresses to prefix each line with the lowest address it maps to. " +
-				"'targets' decompiles several functions in one call (the first max_lines of " +
-				"each; cursor then does not apply), for example to skim or compare many.",
+				"do' question. With 'targets', shows the first max_lines of each function.",
 			Schema.object()
 					.program()
-					.targets("Function to decompile (or any address inside it)", MAX_BATCH)
-					.bool("with_addresses", "Prefix lines with their address. Default false.")
+					.targets("Function, or an address inside it", MAX_BATCH)
+					.bool("with_addresses", "Default false.")
 					.integer("max_lines",
-						"Lines per page (default " + DEFAULT_DECOMPILE_LINES + "; with targets, " +
-							"lines per function, default " + BATCH_DECOMPILE_LINES + ").")
-					.string("cursor", "next_cursor from a previous call.")
-					.integer("timeout_seconds", "Decompiler timeout per function (default 60; " +
-						"with targets " + BATCH_TIMEOUT_SECONDS + ").")
+						"Lines per page (default " + DEFAULT_DECOMPILE_LINES +
+							"), or per function " +
+							"with targets (default " + BATCH_DECOMPILE_LINES + ").")
+					.cursor()
+					.integer("timeout_seconds", "Per function (default 60, with targets " +
+						BATCH_TIMEOUT_SECONDS + ").")
 					.build(),
 			ToolDef.Hints.READ_ONLY, args -> decompile(ctx, ctx.program(args), args)));
 
 		registry.register(new ToolDef("disassemble", "Disassemble",
-			"Disassembly (assembly / machine code instructions) of a binary, with labels, " +
-				"comments and resolved names. If target is a function, lists its body; otherwise " +
-				"lists 'count' instructions from the address. Paged by cursor. For readable " +
-				"logic, decompile is usually better.",
+			"Disassembly (assembly instructions) of a binary with labels, comments and names: a " +
+				"function's body, or 'count' instructions from an address.",
 			Schema.object()
 					.program()
-					.target("Function or address to disassemble")
+					.target("Function or address")
 					.integer("count",
 						"Instructions per page (default " + DEFAULT_INSTRUCTIONS + ", max " +
 							MAX_INSTRUCTIONS + ").")
-					.bool("include_bytes", "Show instruction bytes. Default false.")
-					.string("cursor", "next_cursor from a previous call.")
+					.bool("include_bytes", "Default false.")
+					.cursor()
 					.build(),
 			ToolDef.Hints.READ_ONLY, args -> disassemble(ctx.program(args), args)));
 
 		registry.register(new ToolDef("xrefs", "Cross references",
-			"References to and/or from a target. For a function, 'to' means callers and other " +
-				"references to its entry; 'from' means everything its body references (calls, " +
-				"data, strings), excluding jumps within the function. Paged.",
+			"References to a function, data or address (callers, uses), or from it (for a " +
+				"function, the calls, data and strings its body uses).",
 			Schema.object()
 					.program()
 					.target("Function, data or address")
-					.choice("direction", "Which references. Default to.", "to", "from", "both")
+					.choice("direction", "Default to.", "to", "from", "both")
 					.paging(100)
 					.build(),
 			ToolDef.Hints.READ_ONLY, args -> xrefs(ctx.program(args), args)));

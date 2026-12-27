@@ -29,6 +29,10 @@ class ToolDumpIT {
 		calls.put("decompile", Map.of("target", "fixture::parse_packet", "with_addresses", true));
 		calls.put("disassemble", Map.of("target", "fixture::checksum", "count", 30));
 		calls.put("xrefs", Map.of("target", "fixture::g_counter", "direction", "to"));
+		calls.put("get_type", Map.of("name", "Packet"));
+		calls.put("search_strings", Map.of("query", "parse_packet"));
+		calls.put("search_memory", Map.of("bytes", "47 4e ?? 42"));
+		calls.put("read_memory", Map.of("target", "fixture::g_banner", "as", "pointers"));
 		StringBuilder sb = new StringBuilder();
 		calls.forEach((tool, args) -> {
 			sb.append("===== ").append(tool).append(' ').append(args).append('\n');
