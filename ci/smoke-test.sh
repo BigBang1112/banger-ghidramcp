@@ -4,8 +4,6 @@
 #
 # Usage: ci/smoke-test.sh <ghidra-install-dir> <extension-zip> <fixture-v1> [fixture-v2]
 # SMOKE_DEBUG=dwarf (default) or pdb: which debug info the fixtures carry.
-# SMOKE_PROFILE overrides the catalog. Without it, one fixture tests the server default (core)
-# and two fixtures select version-tracking.
 set -euo pipefail
 
 GHIDRA="$1"
@@ -13,11 +11,6 @@ ZIP="$2"
 V1="$3"
 V2="${4:-}"
 PORT="${SMOKE_PORT:-8799}"
-profile_arg="${SMOKE_PROFILE:-}"
-if [[ -z "$profile_arg" && -n "$V2" ]]; then
-	profile_arg=version-tracking
-fi
-PROFILE="${profile_arg:-core}"
 WORK="$(mktemp -d)"
 SERVER_PID=""
 trap '[ -n "$SERVER_PID" ] && kill "$SERVER_PID" 2>/dev/null; rm -rf "$WORK" 2>/dev/null || true' EXIT
@@ -62,16 +55,12 @@ grep -q "Import succeeded" "$WORK/import.log"
 
 v1name="$(basename "$V1")"
 log="$WORK/serve.log"
-serve_args=(port="$PORT" seconds="${SMOKE_SECONDS:-300}")
-if [[ -n "$profile_arg" ]]; then
-	serve_args+=(profile="$profile_arg")
-fi
 headless "$(win "$WORK/project")" smoke -process "$v1name" -noanalysis \
-	-postScript BangerMcpServe.java "${serve_args[@]}" > "$log" 2>&1 &
+	-postScript BangerMcpServe.java port="$PORT" seconds="${SMOKE_SECONDS:-300}" > "$log" 2>&1 &
 SERVER_PID=$!
 
 for _ in $(seq 1 240); do
-	grep -qF ", $PROFILE, " "$log" && break
+	grep -qF "BangerMCP listening on" "$log" && break
 	if ! kill -0 "$SERVER_PID" 2>/dev/null; then
 		cat "$log"
 		echo "Headless Ghidra exited before the server started" >&2
@@ -79,7 +68,7 @@ for _ in $(seq 1 240); do
 	fi
 	sleep 0.5
 done
-grep -F ", $PROFILE, " "$log" || { cat "$log"; exit 1; }
+grep -F "BangerMCP listening on" "$log" || { cat "$log"; exit 1; }
 
 rpc() {
 	curl -fsS --connect-timeout 5 --max-time 90 \
@@ -90,6 +79,9 @@ rpc() {
 }
 call() { # tool, json-args
 	rpc "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":$2}}"
+}
+vt() { # version tracking tool, json-args
+	call version_tracking "{\"tool\":\"$1\",\"args\":$2}"
 }
 expect() { # description, haystack, needle
 	if ! grep -q -- "$3" <<<"$2"; then
@@ -109,16 +101,15 @@ if [[ -z "$V2" ]]; then
 	expect "discover fixture" "$(call list_programs '{}')" "$v1name"
 	debug="${SMOKE_DEBUG:-dwarf}"
 	expect "$debug applied" "$(call program_info "{\"program\":\"$v1name\"}")" "${debug}_loaded\\\\\":true"
-	if [[ "$PROFILE" == core ]]; then
-		edit="{\"program\":\"$v1name\",\"operations\":[{\"tool\":\"set_comment\",\"args\":{\"target\":\"fixture::checksum\",\"comment\":\"Connector smoke test\"}}]}"
-		expect "core annotation" "$(call batch_annotate "$edit")" '\\"applied\\":1'
-		expect "undo annotation" "$(call undo "{\"program\":\"$v1name\"}")" '\\"undone\\":'
-	fi
+	edit="{\"program\":\"$v1name\",\"operations\":[{\"tool\":\"set_comment\",\"args\":{\"target\":\"fixture::checksum\",\"comment\":\"Connector smoke test\"}}]}"
+	expect "annotation" "$(call batch_annotate "$edit")" '\\"applied\\":1'
+	expect "undo annotation" "$(call undo "{\"program\":\"$v1name\"}")" '\\"undone\\":'
 else
 	v2name="$(basename "$V2")"
-	expect "custom correlators discovered" "$(call vt_list_correlators '{}')" 'BangerMCP: Exact Mangled Name Match'
-	expect "pipeline" "$(call vt_run_pipeline "{\"source\":\"$v1name\",\"destination\":\"$v2name\",\"name\":\"smoke\",\"wait_seconds\":60}")" '\\"state\\":\\"done\\"'
-	report="$(call vt_diff_report '{"session":"smoke","wait_seconds":60}')"
+	expect "load version tracking" "$(call version_tracking '{}')" 'vt_run_pipeline'
+	expect "custom correlators discovered" "$(vt vt_list_correlators '{}')" 'BangerMCP: Exact Mangled Name Match'
+	expect "pipeline" "$(vt vt_run_pipeline "{\"source\":\"$v1name\",\"destination\":\"$v2name\",\"name\":\"smoke\",\"wait_seconds\":60}")" '\\"state\\":\\"done\\"'
+	report="$(vt vt_diff_report '{"session":"smoke","wait_seconds":60}')"
 	expect "report: new function" "$report" 'fixture::validate_packet'
 	expect "report: changed function" "$report" 'fixture::checksum'
 fi

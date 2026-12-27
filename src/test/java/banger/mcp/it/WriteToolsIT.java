@@ -2,6 +2,7 @@ package banger.mcp.it;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -15,8 +16,11 @@ import org.junit.jupiter.api.Test;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 
+import banger.mcp.ghidra.Fmt;
 import banger.mcp.server.ToolResult;
+import ghidra.program.model.data.DataTypeComponent;
 import ghidra.program.model.listing.CommentType;
+import ghidra.program.model.listing.Data;
 
 /** The M2 write tools, on a separate writable copy of the fixture. */
 class WriteToolsIT {
@@ -58,31 +62,37 @@ class WriteToolsIT {
 		assertEquals("fixture::compute_checksum", fnName(addr));
 		assertTrue(s.call("decompile", Map.of("target", "main")).contains("compute_checksum"));
 
-		JsonObject u = obj("undo", Map.of());
-		assertTrue(u.get("undone").getAsString().startsWith("MCP: rename fixture::checksum"),
-			u.toString());
+		undo();
 		assertEquals("fixture::checksum", fnName(addr));
 	}
 
 	@Test
 	void renameIntoANewNamespace() {
 		obj("rename", Map.of("target", "fixture::pick_color", "new_name", "fixture::colors::pick"));
-		JsonObject ns = obj("list_namespaces", Map.of("query", "fixture::colors"));
+		JsonObject ns = obj("search_symbols",
+			Map.of("query", "fixture::colors", "types", "namespace,class"));
 		assertEquals(1, ns.get("total").getAsInt(), ns.toString());
 		assertEquals("fixture::colors::pick", fnName("fixture::colors::pick"));
 	}
 
 	@Test
 	void renameStringLabel() {
-		String addr = obj("search_strings", Map.of("query", "buffer too small"))
-				.getAsJsonArray("strings")
-				.get(0)
-				.getAsJsonObject()
-				.get("address")
-				.getAsString();
+		String addr = null;
+		for (Data d : s.program.getListing().getDefinedData(true)) {
+			if (d.hasStringValue() && String.valueOf(d.getValue()).contains("buffer too small")) {
+				addr = Fmt.addr(d.getAddress());
+				break;
+			}
+		}
+		assertNotNull(addr, "no such string in the fixture");
 		obj("rename", Map.of("target", addr, "new_name", "msg_too_small"));
 		assertEquals(addr,
-			obj("get_symbol", Map.of("target", "msg_too_small")).get("address").getAsString());
+			obj("search_symbols", Map.of("query", "msg_too_small", "mode", "exact"))
+					.getAsJsonArray("symbols")
+					.get(0)
+					.getAsJsonObject()
+					.get("address")
+					.getAsString());
 	}
 
 	@Test
@@ -116,10 +126,10 @@ class WriteToolsIT {
 		assertTrue(s.call("decompile", Map.of("target", "fixture::checksum")).contains("pkt->"));
 	}
 
-	private static void undo(String expectedPrefix) {
+	/** Undoes one single-edit batch. */
+	private static void undo() {
 		JsonObject u = obj("undo", Map.of());
-		assertTrue(u.get("undone").getAsString().startsWith("MCP: " + expectedPrefix),
-			u.toString());
+		assertEquals("MCP: batch of 1 edits", u.get("undone").getAsString(), u.toString());
 	}
 
 	@Test
@@ -131,7 +141,7 @@ class WriteToolsIT {
 		assertEquals(dtor, r.get("new_name").getAsString(), r.toString());
 		assertEquals("Buf<fixture::Packet>",
 			obj("get_function", Map.of("target", addr)).get("namespace").getAsString());
-		undo("rename fixture::checksum");
+		undo();
 
 		// A name that itself holds '::' outside '<>': 'namespace' says where it goes.
 		String init = "`dynamic_initializer_for_'Holder::s_Instance''";
@@ -139,12 +149,12 @@ class WriteToolsIT {
 			Map.of("target", "fixture::checksum", "new_name", init, "namespace", ""));
 		assertEquals(init, g.get("new_name").getAsString(), g.toString());
 		assertEquals(init, fnName(addr));
-		undo("rename fixture::checksum");
+		undo();
 
 		obj("rename", Map.of("target", addr, "new_name", "probe", "namespace",
 			"Buf<fixture::Packet>"));
 		assertEquals("Buf<fixture::Packet>::probe", fnName(addr));
-		undo("rename fixture::checksum");
+		undo();
 		assertEquals("fixture::checksum", fnName(addr));
 	}
 
@@ -154,18 +164,18 @@ class WriteToolsIT {
 			"fixture::checksum2", "source", "imported")).get("address").getAsString();
 		assertEquals("imported",
 			obj("get_function", Map.of("target", addr)).get("source").getAsString());
-		undo("rename fixture::checksum");
+		undo();
 
 		obj("set_signature", Map.of("target", addr, "signature", "int checksum(Packet *pkt)",
 			"source", "imported"));
 		JsonObject f = obj("get_function", Map.of("target", addr));
 		assertEquals("imported", f.get("signature_source").getAsString(), f.toString());
-		undo("set signature");
+		undo();
 		obj("set_signature", Map.of("target", addr, "signature", "int checksum(Packet *pkt)"));
 		assertEquals("user_defined", obj("get_function", Map.of("target", addr))
 				.get("signature_source")
 				.getAsString());
-		undo("set signature");
+		undo();
 
 		assertError(s.callRaw("rename",
 			Map.of("target", addr, "new_name", "x", "source", "pdb")), "Unknown source 'pdb'");
@@ -213,8 +223,10 @@ class WriteToolsIT {
 		JsonObject t = obj("define_types", Map.of("c_code",
 			"struct BangerHdr { unsigned int magic; unsigned short ver; unsigned short flags; };"));
 		assertTrue(t.toString().contains("BangerHdr"), t.toString());
-		assertTrue(
-			s.call("get_type", Map.of("name", "BangerHdr")).contains("/* 0x0004 */ ushort ver"));
+		DataTypeComponent ver =
+			GhidraFixture.structure(s.program, "BangerHdr").getComponentAt(4);
+		assertEquals("ver", ver.getFieldName());
+		assertEquals("ushort", ver.getDataType().getName());
 
 		// Retyping in place is allowed; growing over neighbouring data needs force (destructive).
 		JsonObject u = obj("set_data_type", Map.of("target", "fixture::g_counter", "type", "uint"));
@@ -269,11 +281,5 @@ class WriteToolsIT {
 		JsonObject r = obj("save_program", Map.of());
 		assertTrue(r.get("saved").getAsBoolean(), r.toString());
 		assertFalse(s.program.isChanged());
-	}
-
-	@Test
-	void currentLocationIsUnavailableHeadless() {
-		assertError(s.callRaw("current_location", Map.of()), "headless");
-		assertError(s.callRaw("goto", Map.of("target", "main")), "headless");
 	}
 }

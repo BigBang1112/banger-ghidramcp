@@ -146,14 +146,13 @@ final class McpStatusProvider extends ComponentProvider {
 			diagnostic.setText("—");
 		}
 		testConnection.setEnabled(lifecycle == State.LISTENING && probe == null);
-		tools.setText(connection.toolCount() + " (" + connection.profile().id() + ")");
+		tools.setText(Integer.toString(connection.toolCount()));
 		calls.setText(Long.toString(connection.callCount()));
 		String err = connection.error();
 		error.setText(err == null ? "none" : err);
 		Settings s = m.settings();
 		access.setText("writes " + (s.allowWrites() ? "on" : "off") + ", destructive " +
-			(s.allowDestructive() ? "on" : "off") + ", scripts " +
-			(s.allowScripts() ? "on" : "off") + ", token " +
+			(s.allowDestructive() ? "on" : "off") + ", token " +
 			(connection.tokenRequired() ? "required" : "off") +
 			"   (Edit > Tool Options > BangerMCP)");
 		startStop.setText(lifecycle == State.LISTENING ? "Stop" : "Start");

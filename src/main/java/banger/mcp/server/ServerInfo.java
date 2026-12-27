@@ -26,7 +26,7 @@ public record ServerInfo(String name, String version, String instructions, Strin
 	 */
 	public static final String DESCRIPTION = "Decompile, disassemble and reverse engineer " +
 		"binaries (executables, DLLs, shared libraries, firmware) with Ghidra: decompilation " +
-		"to C, functions, symbols, cross references, types, memory, and version tracking " +
+		"to C, functions, symbols, cross references, annotations, and version tracking " +
 		"between builds.";
 
 	public ServerInfo(String name, String version, String instructions) {

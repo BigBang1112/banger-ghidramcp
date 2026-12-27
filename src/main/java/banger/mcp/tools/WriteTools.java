@@ -11,7 +11,6 @@ import java.util.Set;
 import java.util.regex.MatchResult;
 import java.util.regex.Pattern;
 
-import banger.mcp.ToolProfile;
 import banger.mcp.ghidra.Fmt;
 import banger.mcp.ghidra.GhidraContext;
 import banger.mcp.ghidra.Targets;
@@ -23,6 +22,7 @@ import banger.mcp.server.ToolDef;
 import banger.mcp.server.ToolException;
 import banger.mcp.server.ToolRegistry;
 import banger.mcp.server.ToolResult;
+import banger.mcp.vt.VtSessions;
 import ghidra.app.cmd.function.ApplyFunctionSignatureCmd;
 import ghidra.app.util.SymbolPathParser;
 import ghidra.app.util.cparser.C.CParser;
@@ -79,8 +79,6 @@ public final class WriteTools {
 			(ctx, program, args) -> defineTypes(program, args.requireString("c_code")));
 	private static final List<ProgramEdit> ANNOTATIONS = List.of(RENAME, SET_COMMENT, SET_SIGNATURE,
 		SET_VARIABLE, SET_DATA_TYPE, DEFINE_TYPES);
-	private static final List<ProgramEdit> LISTING_EDITS = List.of(ListingTools.CREATE_FUNCTION,
-		ListingTools.DELETE_FUNCTION, ListingTools.SET_BOOKMARK, ListingTools.DELETE_BOOKMARK);
 
 	private record BatchOperation(ProgramEdit edit, ToolArgs args) {}
 
@@ -222,26 +220,14 @@ public final class WriteTools {
 		return List.of(rename, comment, signature, variable, dataType, defineTypes);
 	}
 
-	/** Registers annotation and persistence operations for a tool profile. */
-	public static void register(ToolRegistry registry, GhidraContext ctx, ToolProfile profile) {
+	/** Registers the annotation batch, undo and save. */
+	public static void register(ToolRegistry registry, GhidraContext ctx) {
 		Map<String, ProgramEdit> batchEdits = new LinkedHashMap<>();
 		ANNOTATIONS.forEach(edit -> batchEdits.put(edit.name(), edit));
 		List<ToolDef> annotations = annotationTools(ctx);
-		Map<String, Object> operationSchema;
-		if (profile == ToolProfile.FULL) {
-			annotations.forEach(registry::register);
-			LISTING_EDITS.forEach(edit -> batchEdits.put(edit.name(), edit));
-			operationSchema = Schema.object()
-					.string("tool", "Edit to apply.")
-					.anyObject("args", "Arguments for the edit. The batch selects the program.")
-					.required("tool", "args")
-					.build();
-		}
-		else {
-			// These profiles expose only the batch tool, so describe each edit's arguments there.
-			operationSchema =
-				Map.of("oneOf", annotations.stream().map(WriteTools::batchSchema).toList());
-		}
+		// The edits are only served through this tool, so describe their arguments here.
+		Map<String, Object> operationSchema =
+			Map.of("oneOf", annotations.stream().map(WriteTools::batchSchema).toList());
 		registry.register(new ToolDef("batch_annotate", "Batch annotate",
 			"Applies several edits as ONE undo step, all-or-nothing: if any edit fails, none are " +
 				"kept. All operations apply to 'program'. Supported edits: " +
@@ -259,7 +245,7 @@ public final class WriteTools {
 				"(its undo label starts with 'MCP:'). Changes the user made in Ghidra are never undone.",
 			Schema.object().program().build(),
 			ToolDef.Hints.WRITE,
-			args -> undo(ctx, ctx.program(args), profile != ToolProfile.CORE)));
+			args -> undo(ctx, ctx.program(args))));
 
 		registry.register(new ToolDef("save_program", "Save program",
 			"Saves the program to the project. Needed for programs that are not open in a Ghidra " +
@@ -658,7 +644,7 @@ public final class WriteTools {
 		return ToolResult.json(Map.of("applied", parsed.size(), "results", results));
 	}
 
-	private static ToolResult undo(GhidraContext ctx, Program p, boolean versionTracking) {
+	private static ToolResult undo(GhidraContext ctx, Program p) {
 		// Checking the undo name and undoing must not be split by another write, or the undo
 		// would revert that write instead of the step that was checked.
 		return Writes.exclusive(p, "Undo", () -> {
@@ -672,8 +658,10 @@ public final class WriteTools {
 			}
 			p.undo();
 			// An undo of markup also reverts the version tracking session it was applied with.
-			if (versionTracking) {
-				VtTools.sessions(ctx).restored(p);
+			// Without open sessions there is nothing to refresh, and no reason to load them.
+			VtSessions sessions = ctx.existingService(VtSessions.class);
+			if (sessions != null) {
+				sessions.restored(p);
 			}
 			Map<String, Object> out = new LinkedHashMap<>();
 			out.put("undone", name);

@@ -2,7 +2,6 @@ package banger.mcp.it;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -18,6 +17,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
 import banger.mcp.server.ToolResult;
+import banger.mcp.tools.CoreTools;
 
 /** The M1 read tools against a real PDB-symbolized MSVC build. */
 class ReadToolsIT {
@@ -79,9 +79,9 @@ class ReadToolsIT {
 
 	@Test
 	void symbolCoverageSaysSymbolized() {
-		JsonObject r = obj("symbol_coverage", Map.of());
-		assertEquals("symbolized", r.get("verdict").getAsString());
-		assertTrue(r.get("with_source_lines").getAsInt() > 0);
+		Map<String, Object> r = CoreTools.coverage(g.read().program);
+		assertEquals("symbolized", r.get("verdict"), r.toString());
+		assertTrue((Integer) r.get("with_source_lines") > 0, r.toString());
 	}
 
 	@Test
@@ -229,64 +229,12 @@ class ReadToolsIT {
 	}
 
 	@Test
-	void callGraphFromMain() {
-		JsonObject r = obj("call_graph", Map.of("target", "main", "depth", 2));
-		List<String> nodes = names(r.getAsJsonArray("nodes"));
-		assertTrue(nodes.contains("fixture::parse_packet"), nodes.toString());
-		assertTrue(nodes.contains("fixture::`anonymous_namespace'::hidden_helper"),
-			nodes.toString());
-	}
-
-	@Test
-	void sourceLinesBothDirections() {
-		JsonObject byFn = obj("source_lines", Map.of("target", "fixture::checksum"));
-		JsonArray lines = byFn.getAsJsonArray("lines");
-		assertFalse(lines.isEmpty());
-		int line = lines.get(0).getAsJsonObject().get("line").getAsInt();
-
-		JsonObject byLine = obj("source_lines", Map.of("file", "fixture.cpp", "line", line));
-		assertEquals("fixture::checksum",
-			byLine.getAsJsonArray("lines").get(0).getAsJsonObject().get("function").getAsString());
-	}
-
-	@Test
-	void namespacesAndClasses() {
-		JsonObject r = obj("list_namespaces", Map.of("query", "fixture", "classes_only", true));
-		List<String> classes = names(r.getAsJsonArray("namespaces"));
+	void searchSymbolsListsClasses() {
+		JsonObject r = obj("search_symbols", Map.of("query", "fixture", "types", "class"));
+		List<String> classes = names(r.getAsJsonArray("symbols"));
 		assertTrue(
 			classes.containsAll(List.of("fixture::Circle", "fixture::Rectangle", "fixture::Shape")),
 			classes.toString());
-
-		JsonObject members = obj("list_namespaces", Map.of("namespace", "fixture::Rectangle"));
-		assertTrue(names(members.getAsJsonArray("members")).contains("fixture::Rectangle::area"));
-	}
-
-	@Test
-	void typesFromPdb() {
-		String def = g.call("get_type", Map.of("name", "Packet"));
-		assertTrue(def.contains("struct Packet"), def);
-		assertTrue(def.contains("/* 0x0018 */ int payload_length"), def);
-		JsonObject found = obj("search_types", Map.of("query", "Color", "kind", "enum"));
-		assertEquals(1, found.get("total").getAsInt(), found.toString());
-		String en = g.call("get_type", Map.of("name",
-			found.getAsJsonArray("types").get(0).getAsJsonObject().get("path").getAsString()));
-		assertTrue(en.contains("Blue = 0x4"), en);
-	}
-
-	@Test
-	void stringsWithReferencingFunctions() {
-		JsonObject r = obj("search_strings", Map.of("query", "bad magic"));
-		JsonObject s = r.getAsJsonArray("strings").get(0).getAsJsonObject();
-		assertEquals("parse_packet: bad magic", s.get("value").getAsString());
-		assertEquals("fixture::parse_packet",
-			s.getAsJsonArray("referenced_by").get(0).getAsString());
-	}
-
-	@Test
-	void getSymbolAtData() {
-		JsonObject r = obj("get_symbol", Map.of("target", "fixture::g_banner"));
-		assertNotNull(r.get("data"), r.toString());
-		assertTrue(r.get("references_to").getAsInt() > 0, r.toString());
 	}
 
 	@Test

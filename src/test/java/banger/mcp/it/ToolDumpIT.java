@@ -22,21 +22,13 @@ class ToolDumpIT {
 		GhidraFixture g = GhidraFixture.get();
 		Map<String, Map<String, Object>> calls = new LinkedHashMap<>();
 		calls.put("program_info", Map.of());
-		calls.put("symbol_coverage", Map.of());
 		calls.put("list_functions", Map.of("query", "fixture"));
 		calls.put("search_symbols", Map.of("query", "scale"));
-		calls.put("list_namespaces", Map.of("query", "fixture"));
-		calls.put("list_namespaces ", Map.of("namespace", "fixture::Rectangle"));
 		calls.put("search_symbols ", Map.of("query", "Rectangle", "types", "class,namespace"));
 		calls.put("get_function", Map.of("target", "fixture::parse_packet"));
 		calls.put("decompile", Map.of("target", "fixture::parse_packet", "with_addresses", true));
 		calls.put("disassemble", Map.of("target", "fixture::checksum", "count", 30));
 		calls.put("xrefs", Map.of("target", "fixture::g_counter", "direction", "to"));
-		calls.put("call_graph", Map.of("target", "main", "depth", 2));
-		calls.put("source_lines", Map.of("target", "fixture::checksum"));
-		calls.put("search_types", Map.of("query", "Packet"));
-		calls.put("get_type", Map.of("name", "Packet"));
-		calls.put("search_strings", Map.of("query", "parse_packet"));
 		StringBuilder sb = new StringBuilder();
 		calls.forEach((tool, args) -> {
 			sb.append("===== ").append(tool).append(' ').append(args).append('\n');

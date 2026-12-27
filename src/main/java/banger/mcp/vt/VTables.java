@@ -22,7 +22,7 @@ import ghidra.util.task.TaskMonitor;
 
 /**
  * Finds C++ vtables by their symbols (MSVC RTTI or PDB {@code vftable}, Itanium {@code vtable})
- * and reads their slots. Used by the vtable correlator and by the get_vtable tool.
+ * and reads their slots. Used by the vtable correlator.
  */
 public final class VTables {
 
@@ -51,16 +51,6 @@ public final class VTables {
 	private static final int MAX_SLOTS = 2048;
 
 	private VTables() {
-	}
-
-	/** True if {@code name} (a simple symbol name) names a vtable. */
-	public static boolean isVTableName(String name) {
-		return MSVC.matcher(name).matches() || ITANIUM.matcher(name).matches();
-	}
-
-	/** True if {@code name} names an Itanium vtable (which starts with two header words). */
-	public static boolean isItaniumName(String name) {
-		return !MSVC.matcher(name).matches() && ITANIUM.matcher(name).matches();
 	}
 
 	/** Finds the vtables of a program, keyed by class (plus an ordinal for repeats). */

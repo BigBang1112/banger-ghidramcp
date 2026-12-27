@@ -5,8 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 
 import org.junit.jupiter.api.Test;
 
-import banger.mcp.ToolProfile;
-
 /**
  * Each Ghidra window holds its own copy of the BangerMCP options. A change in one window must
  * only touch the field that changed, or a stale copy would revert another window's settings.
@@ -33,16 +31,12 @@ class SettingsMergeTest {
 	void eachOptionSetsOnlyItsField() {
 		assertEquals(SHARED.withPort(1234),
 			BangerMcpPlugin.withOption(SHARED, BangerMcpPlugin.O_PORT, 1234));
-		assertEquals(SHARED.withProfile(ToolProfile.FULL),
-			BangerMcpPlugin.withOption(SHARED, BangerMcpPlugin.O_PROFILE, ToolProfile.FULL));
 		assertEquals(SHARED.withAutoStart(false),
 			BangerMcpPlugin.withOption(SHARED, BangerMcpPlugin.O_AUTOSTART, false));
 		assertEquals(SHARED.withAllowWrites(false),
 			BangerMcpPlugin.withOption(SHARED, BangerMcpPlugin.O_WRITES, false));
 		assertEquals(SHARED.withAllowDestructive(true),
 			BangerMcpPlugin.withOption(SHARED, BangerMcpPlugin.O_DESTRUCTIVE, true));
-		assertEquals(SHARED.withAllowScripts(true),
-			BangerMcpPlugin.withOption(SHARED, BangerMcpPlugin.O_SCRIPTS, true));
 		assertEquals(SHARED.withRequireToken(true),
 			BangerMcpPlugin.withOption(SHARED, BangerMcpPlugin.O_REQUIRE_TOKEN, true));
 		assertEquals(SHARED.withToken("abc"),

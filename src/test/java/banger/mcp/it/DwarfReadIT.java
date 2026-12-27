@@ -1,7 +1,6 @@
 package banger.mcp.it;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -11,6 +10,8 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import com.google.gson.JsonObject;
+
+import banger.mcp.tools.CoreTools;
 
 /** The read tools on an ELF + DWARF build: debug info flags, line tables, classes, types. */
 class DwarfReadIT {
@@ -34,23 +35,23 @@ class DwarfReadIT {
 		assertTrue(info.get("dwarf_loaded").getAsBoolean(), info.toString());
 		assertEquals("Executable and Linking Format (ELF)", info.get("format").getAsString());
 		// The message shows default-named examples if a toolchain adds unnamed functions.
-		JsonObject cov = obj("symbol_coverage", Map.of());
-		assertEquals("symbolized", cov.get("verdict").getAsString(), cov.toString());
+		Map<String, Object> cov = CoreTools.coverage(s.program);
+		assertEquals("symbolized", cov.get("verdict"), cov.toString());
 	}
 
 	@Test
-	void sourceLinesFromDwarf() {
+	void sourceLocationFromDwarf() {
 		JsonObject fn = obj("get_function", Map.of("target", "fixture::checksum"));
 		assertTrue(fn.get("source_location").getAsString().contains("fixture.cpp:"), fn.toString());
-		JsonObject lines = obj("source_lines", Map.of("target", "fixture::checksum"));
-		assertFalse(lines.getAsJsonArray("lines").isEmpty(), lines.toString());
 	}
 
 	@Test
 	void classesAndTypes() {
-		String ns = obj("list_namespaces", Map.of("query", "fixture", "limit", 200)).toString();
+		String ns = obj("search_symbols",
+			Map.of("query", "fixture", "types", "class", "limit", 200)).toString();
 		assertTrue(ns.contains("fixture::Circle") && ns.contains("fixture::Rectangle"), ns);
-		assertTrue(s.call("get_type", Map.of("name", "Packet")).contains("payload_length"));
+		String packet = GhidraFixture.structure(s.program, "Packet").toString();
+		assertTrue(packet.contains("payload_length"), packet);
 		assertTrue(
 			s.call("decompile", Map.of("target", "fixture::parse_packet")).contains("0x42414e47"));
 	}

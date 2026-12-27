@@ -5,7 +5,7 @@ BangerGhidraMCP is an MCP server that allows AI assistants to read and annotate 
 It is designed for binaries that come with symbols and for version tracking between builds, so the names, comments and types you've worked out easily carry over to the next build.
 
 - Simple to install, no Python bridge, no separate process
-- Core is the default catalog, with 13 tools in the GUI and 12 in headless mode. Select Version Tracking or Full for specialized workflows.
+- Small tool list, with 14 tools in the GUI and 13 in headless mode. The version tracking tools load on demand.
 - Every edit is one undo step in Ghidra, labelled `MCP: …`, and `undo` only ever reverts MCP's own edits
 - Symbols-first version tracking pipeline, also between 64-bit and 32-bit builds of the same program
 - Listens on `127.0.0.1` only, rejects browser origins, optional bearer token
@@ -53,10 +53,8 @@ Settings are in **Edit → Tool Options → BangerMCP** and are shared by every 
 
 - **Port** (`8790`): the `BANGER_MCP_PORT` environment variable overrides it
 - **Start Automatically** (on): start the server when Ghidra starts
-- **Tool Profile** (`core`): select the catalog advertised to clients. A saved selection takes precedence over the default. A change restarts the server.
 - **Allow Write Operations** (on): renames, comments, signatures, types
 - **Allow Destructive Operations** (off): anything that overwrites existing information, such as `set_data_type` with `force`
-- **Allow Script Execution** (off): `run_script`, which runs Ghidra scripts the assistant writes. A script can do anything Ghidra can, including reading and writing your files, so turn this on only for clients you trust
 - **Require Bearer Token** (off): a token is generated for you, and the copy buttons include it
 
 ### Headless
@@ -66,46 +64,51 @@ analyzeHeadless <projectDir> <projectName> -process <program> -noanalysis \
     -postScript BangerMcpServe.java port=8790
 ```
 
-It serves Core until Ctrl+C or until a client calls `shutdown`. Optional arguments are `seconds=N`, `writes=false`, `destructive=true`, `scripts=true`, `token=<secret>` and `profile=<name>`.
+It serves until Ctrl+C or until a client calls `shutdown`. Optional arguments are `seconds=N`, `writes=false`, `destructive=true` and `token=<secret>`.
 
 Add `-readOnly` to leave the project untouched. Without it, edits are kept once you call `save_program`. Version tracking writes into the destination program, so it needs `-readOnly` off.
 
 ## Tools
 
-The profiles share the same MCP endpoint. Reconnect your client after a profile change to refresh its tool list.
-
-| Profile | Tools |
-| --- | --- |
-| `core` (default) | Program discovery, symbol and function lookup, decompilation, disassembly, references, annotation batches, undo, and save. In the GUI it also includes `current_location` and `goto`. |
-| `version-tracking` | The core catalog plus Version Tracking and job status and cancellation. |
-| `full` | The 59-tool catalog documented below. |
-
-Core and Version Tracking expose ordinary edits through `batch_annotate`, including single-edit batches. For example, a comment uses `operations: [{"tool":"set_comment","args":{"target":"main","comment":"Program entry"}}]` along with the outer `program` and `expected_project` arguments. To keep calling standalone edits or other Full tools, select **Full** in the Tool Profile setting or pass `profile=full` to the headless script.
-
 Every `target` takes a symbol name (`main`, `ns::Class::method`, or mangled), or an address (`0x140001000`). `program` is a path from `list_programs` and defaults to the active program. Each tool's full description is shown to the client, so this is just the overview.
 
 When targeting a program explicitly, take its path and the `project_id` from `list_programs`. Pass them as `program` and `expected_project` on program-scoped calls, especially edits. If Ghidra switches projects, call `list_programs` again and check which project and program you intend to use. Restart inventory paging without a cursor after a switch or server restart.
 
-### Full catalog
+- **Programs:** `list_programs`, `program_info`
+- **Symbols and functions:** `search_symbols`, `list_functions`, `get_function`, `decompile`, `disassemble`, `xrefs`
+- **UI:** `current_location` (what you're looking at), `goto`. Only in the GUI
+- **Edits:** `batch_annotate` (all-or-nothing), `undo`, `save_program`
+- **Version tracking:** `version_tracking`, which loads and runs the [version tracking tools](#version-tracking)
+- **Server:** `shutdown`. Only in headless mode
 
-- **Project:** `ping`, `list_programs`, `program_info`, `open_program`, `symbol_coverage` (how far to trust the names)
-- **Symbols:** `search_symbols`, `get_symbol`, `list_namespaces`
-- **Functions:** `list_functions`, `get_function`, `decompile`, `disassemble`, `xrefs`, `call_graph`, `source_lines`
-- **Data:** `search_types`, `get_type`, `search_strings`
-- **Memory:** `read_memory` (hex, values, or pointers with what they point at), `search_memory` (byte patterns with `??` wildcards, or text), `get_vtable` (a class's virtual functions, MSVC or Itanium)
-- **UI:** `current_location` (what you're looking at), `goto`
-- **Edits:** `rename`, `set_comment`, `set_signature`, `set_variable`, `set_data_type`, `define_types`, `batch_annotate` (all-or-nothing), `undo`, `save_program`. `rename`, `set_signature` and `set_variable` take `source` (`user_defined` by default, or `imported`/`analysis` when repairing what symbols or a port brought in); `rename` splits qualified names only at `::` outside template arguments, and takes `namespace` for names that contain `::` themselves
-- **Repairs after a symbol port:** `demangle` runs Ghidra's demangler on functions still named by a mangled name, including ones with imported signatures that Ghidra's Demangler analyzer skips, and keeps their signatures; `resolve_type_conflicts` merges `<name>.conflict` type copies back into one type (destructive), keeping the most defined layout and flagging the ones to check
-- **Functions and bookmarks:** `create_function` (a missed function start; carves it out of the function it was inside), `delete_function` (destructive; a non-default name stays as a label), `list_bookmarks`, `set_bookmark`, `delete_bookmark`. All of them except `list_bookmarks` also work inside `batch_annotate`
-- **Version tracking:** `vt_preflight`, `vt_run_pipeline`, `vt_diff_report`, `vt_quality_report`, `vt_unmatched`, `vt_port_types`, plus the manual tools `vt_create_session`, `vt_run_correlator`, `vt_matches`, `vt_match_detail`, `vt_set_status`, `vt_apply_markup`, `vt_save_session` and friends
-- **Scripts:** `run_script` runs Java against a program: a few statements for `run()`, a whole `GhidraScript` class, or a script from Ghidra's script directories by name. Output comes back as the result, program changes are one undo step that rolls back if the script throws, and `dry_run` rolls them back anyway. Off unless **Allow Script Execution** is on
-- **Server:** `job_status`, `job_cancel`, `shutdown` (headless only)
+`batch_annotate` takes one or more `rename`, `set_comment`, `set_signature`, `set_variable`, `set_data_type` and `define_types` edits. A single comment looks like this:
+
+```json
+{
+  "program": "/game.exe",
+  "operations": [
+    { "tool": "set_comment", "args": { "target": "main", "comment": "Program entry" } }
+  ]
+}
+```
+
+`rename`, `set_signature` and `set_variable` take `source` (`user_defined` by default, or `imported`/`analysis` when repairing what symbols or a port brought in). `rename` splits qualified names only at `::` outside template arguments, and takes `namespace` for names that contain `::` themselves.
 
 ### Version tracking
 
 Version tracking matches an annotated older build (the *source*) against a newer one (the *destination*) and carries your work over. For builds with symbols, one `vt_run_pipeline` call does most of it. It pairs functions by exact and normalized mangled names first, then by bytes, vtable slots, rare strings, data and references, and accepts a non-name match only when the names don't contradict it. Whatever is left shows up in `vt_unmatched` with ranked candidates. `vt_diff_report` then gives you a patch diff with every function labelled identical, relocated, codegen-only or changed.
 
 Between x86-64 and x86 builds, the pipeline skips byte comparison, keeps the destination's calling conventions, and `vt_port_types` re-lays out structures for the other pointer size.
+
+These tools aren't in the client's tool list from the start. Calling `version_tracking` without arguments returns them with their argument schemas, and after that the same tool runs them:
+
+```json
+{ "tool": "vt_run_pipeline", "args": { "source": "/game_v1.exe", "destination": "/game_v2.exe" } }
+```
+
+- **Pipeline and reports:** `vt_preflight`, `vt_run_pipeline`, `vt_diff_report`, `vt_quality_report`, `vt_unmatched`, `vt_port_types`
+- **Manual work:** `vt_list_sessions`, `vt_create_session`, `vt_session_info`, `vt_list_correlators`, `vt_run_correlator`, `vt_matches`, `vt_match_detail`, `vt_set_status`, `vt_apply_markup`, `vt_save_session`
+- **Jobs:** `job_status`, `job_cancel` for operations that take longer than one call
 
 Sessions are ordinary project files, so you can open the same session in Ghidra's Version Tracking tool and watch the matches come in. The four custom correlators show up there too.
 

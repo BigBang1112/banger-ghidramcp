@@ -11,15 +11,6 @@ public interface ToolPolicy {
 
 	boolean allowDestructive();
 
-	/**
-	 * Whether tools may run Ghidra scripts. A script is arbitrary code with the user's rights,
-	 * beyond what the write and destructive switches can limit, so it has a switch of its own
-	 * and is off unless a policy turns it on.
-	 */
-	default boolean allowScripts() {
-		return false;
-	}
-
 	ToolPolicy ALLOW_ALL = new ToolPolicy() {
 		@Override
 		public boolean allowWrites() {
@@ -28,11 +19,6 @@ public interface ToolPolicy {
 
 		@Override
 		public boolean allowDestructive() {
-			return true;
-		}
-
-		@Override
-		public boolean allowScripts() {
 			return true;
 		}
 	};
@@ -56,27 +42,12 @@ public interface ToolPolicy {
 
 	/** Applies the same policy to an operation nested within a tool call. */
 	default void check(String toolName, ToolDef.Hints hints) {
-		// Checked first: a client that turns writes on would otherwise only then learn that
-		// scripts are off too.
-		if (hints.runsScripts()) {
-			requireScripts("'" + toolName + "'");
-		}
 		if (hints.editsPrograms() && !allowWrites()) {
 			throw new ToolException("'" + toolName + "' modifies the program, and write " +
 				"operations are disabled in BangerMCP settings (Edit > Tool Options > BangerMCP).");
 		}
-		// Scripts can do anything, so their own switch already covers destructive edits.
-		if (hints.destructive() && !hints.runsScripts()) {
+		if (hints.destructive()) {
 			requireDestructive("'" + toolName + "'");
-		}
-	}
-
-	default void requireScripts(String what) {
-		if (!allowScripts()) {
-			throw new ToolException(what + " runs a Ghidra script, which can do anything Ghidra " +
-				"can, and script execution is disabled in BangerMCP settings (Edit > Tool " +
-				"Options > BangerMCP > Allow Script Execution; headless: scripts=true). Ask the " +
-				"user to turn it on, or use the dedicated tools instead.");
 		}
 	}
 

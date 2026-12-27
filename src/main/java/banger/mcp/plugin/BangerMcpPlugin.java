@@ -3,7 +3,6 @@ package banger.mcp.plugin;
 import java.awt.datatransfer.StringSelection;
 import java.util.function.Consumer;
 
-import banger.mcp.ToolProfile;
 import banger.mcp.ghidra.UiContext;
 import banger.mcp.server.ServerInfo;
 import docking.action.builder.ActionBuilder;
@@ -45,11 +44,9 @@ public class BangerMcpPlugin extends ProgramPlugin
 
 	static final String OPTIONS = "BangerMCP";
 	static final String O_PORT = "Port";
-	static final String O_PROFILE = "Tool Profile";
 	static final String O_AUTOSTART = "Start Automatically";
 	static final String O_WRITES = "Allow Write Operations";
 	static final String O_DESTRUCTIVE = "Allow Destructive Operations";
-	static final String O_SCRIPTS = "Allow Script Execution";
 	static final String O_REQUIRE_TOKEN = "Require Bearer Token";
 	static final String O_TOKEN = "Bearer Token";
 
@@ -135,16 +132,10 @@ public class BangerMcpPlugin extends ProgramPlugin
 				" environment variable overrides it.");
 		options.registerOption(O_AUTOSTART, Settings.DEFAULTS.autoStart(), help,
 			"Start the server when Ghidra starts. It runs without CodeBrowser or any tool open.");
-		options.registerOption(O_PROFILE, Settings.DEFAULTS.profile(), help,
-			"Choose core (default), full, or version-tracking. Changing the catalog restarts the server.");
 		options.registerOption(O_WRITES, Settings.DEFAULTS.allowWrites(), help,
 			"Allow tools that modify programs (rename, comments, types...). Every edit can be undone.");
 		options.registerOption(O_DESTRUCTIVE, Settings.DEFAULTS.allowDestructive(), help,
 			"Allow operations that remove or overwrite information, such as clearing conflicting data.");
-		options.registerOption(O_SCRIPTS, Settings.DEFAULTS.allowScripts(), help,
-			"Allow run_script, which runs Ghidra scripts written by the assistant. A script can do " +
-				"anything Ghidra can, including reading and writing your files, so only turn this " +
-				"on for clients you trust. Program changes are still one undo step.");
 		options.registerOption(O_REQUIRE_TOKEN, Settings.DEFAULTS.requireToken(), help,
 			"Require clients to send 'Authorization: Bearer <token>'. Protects against other local programs.");
 		options.registerOption(O_TOKEN, "", help,
@@ -169,13 +160,9 @@ public class BangerMcpPlugin extends ProgramPlugin
 			if (opts.getInt(O_PORT, -1) != s.port()) {
 				opts.setInt(O_PORT, s.port());
 			}
-			if (opts.getEnum(O_PROFILE, Settings.DEFAULTS.profile()) != s.profile()) {
-				opts.setEnum(O_PROFILE, s.profile());
-			}
 			setIfDifferent(opts, O_AUTOSTART, s.autoStart());
 			setIfDifferent(opts, O_WRITES, s.allowWrites());
 			setIfDifferent(opts, O_DESTRUCTIVE, s.allowDestructive());
-			setIfDifferent(opts, O_SCRIPTS, s.allowScripts());
 			setIfDifferent(opts, O_REQUIRE_TOKEN, s.requireToken());
 			if (!s.token().equals(opts.getString(O_TOKEN, ""))) {
 				opts.setString(O_TOKEN, s.token());
@@ -205,11 +192,9 @@ public class BangerMcpPlugin extends ProgramPlugin
 	static Settings withOption(Settings s, String name, Object value) {
 		return switch (name) {
 			case O_PORT -> value instanceof Integer port ? s.withPort(port) : s;
-			case O_PROFILE -> value instanceof ToolProfile p ? s.withProfile(p) : s;
 			case O_AUTOSTART -> value instanceof Boolean b ? s.withAutoStart(b) : s;
 			case O_WRITES -> value instanceof Boolean b ? s.withAllowWrites(b) : s;
 			case O_DESTRUCTIVE -> value instanceof Boolean b ? s.withAllowDestructive(b) : s;
-			case O_SCRIPTS -> value instanceof Boolean b ? s.withAllowScripts(b) : s;
 			case O_REQUIRE_TOKEN -> value instanceof Boolean b ? s.withRequireToken(b) : s;
 			case O_TOKEN -> value instanceof String t ? s.withToken(t) : s;
 			default -> s;
